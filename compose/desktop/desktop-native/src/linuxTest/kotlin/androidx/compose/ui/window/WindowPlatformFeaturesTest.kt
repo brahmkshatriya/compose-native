@@ -108,6 +108,31 @@ class WindowPlatformFeaturesTest {
     }
 
     @Test
+    fun externalFullscreenExitRestoresPreviousOrMaximizedPlacement() {
+        assertEquals(
+            WindowPlacement.Floating,
+            placementAfterExternalFullscreenExit(
+                isMaximized = false,
+                previous = WindowPlacement.Floating,
+            ),
+        )
+        assertEquals(
+            WindowPlacement.Maximized,
+            placementAfterExternalFullscreenExit(
+                isMaximized = true,
+                previous = WindowPlacement.Floating,
+            ),
+        )
+        assertEquals(
+            WindowPlacement.Floating,
+            placementAfterExternalFullscreenExit(
+                isMaximized = false,
+                previous = WindowPlacement.Fullscreen,
+            ),
+        )
+    }
+
+    @Test
     fun maximizedWindowRetainsNativeResizableStyle() {
         assertTrue(nativeResizeStyleEnabled(resizable = true, WindowPlacement.Floating))
         assertTrue(nativeResizeStyleEnabled(resizable = true, WindowPlacement.Maximized))

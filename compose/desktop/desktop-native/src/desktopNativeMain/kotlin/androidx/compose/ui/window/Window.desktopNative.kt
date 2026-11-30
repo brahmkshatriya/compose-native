@@ -166,6 +166,7 @@ import sdl3.SDL_EVENT_QUIT
 import sdl3.SDL_EVENT_TEXT_EDITING
 import sdl3.SDL_EVENT_TEXT_INPUT
 import sdl3.SDL_EVENT_WINDOW_CLOSE_REQUESTED
+import sdl3.SDL_EVENT_WINDOW_ENTER_FULLSCREEN
 import sdl3.SDL_EVENT_WINDOW_EXPOSED
 import sdl3.SDL_EVENT_WINDOW_FOCUS_GAINED
 import sdl3.SDL_EVENT_WINDOW_FOCUS_LOST
@@ -196,6 +197,7 @@ import sdl3.SDL_GetWindowDisplayScale
 import sdl3.SDL_GetWindowFlags
 import sdl3.SDL_GetWindowID
 import sdl3.SDL_GetWindowPosition
+import sdl3.SDL_GetWindowSize
 import sdl3.SDL_GetWindowSizeInPixels
 import sdl3.SDL_HideWindow
 import sdl3.SDL_HitTestResult
@@ -338,6 +340,13 @@ internal fun nativeResizeStyleEnabled(resizable: Boolean, placement: WindowPlace
 
 internal fun placementAfterExitingFullscreen(previous: WindowPlacement): WindowPlacement =
     previous.takeUnless { it == WindowPlacement.Fullscreen } ?: WindowPlacement.Floating
+
+/** Resolves the placement to restore when a window manager exits fullscreen externally. */
+internal fun placementAfterExternalFullscreenExit(
+    isMaximized: Boolean,
+    previous: WindowPlacement,
+): WindowPlacement =
+    if (isMaximized) WindowPlacement.Maximized else placementAfterExitingFullscreen(previous)
 
 /** Describes which application windows are blocked while a [DialogWindow] is visible. */
 class DialogModalityType private constructor(val name: String) {
@@ -2249,9 +2258,12 @@ internal class NativeWindowHost(
                 state.placement,
             )
         val renderWithTransparency = transparent || needsTransparentClientFrame
+        // On Linux, apply client-frame insets and borderless mode before the first map so
+        // Wayland tiling compositors configure the final window geometry on initial show.
+        val deferInitialShow = visible && IsLinuxHost
         val baseFlags =
             SDL_WINDOW_HIGH_PIXEL_DENSITY or
-                (if (visible) 0uL else SDL_WINDOW_HIDDEN) or
+                (if (visible && !deferInitialShow) 0uL else SDL_WINDOW_HIDDEN) or
                 (if (undecorated) SDL_WINDOW_BORDERLESS else 0uL) or
                 (if (nativeResizeStyleEnabled(resizable, state.placement)) SDL_WINDOW_RESIZABLE
                 else 0uL) or
@@ -2328,6 +2340,45 @@ internal class NativeWindowHost(
             }
         }
         SDL_StartTextInput(window)
+        currentTitle = title
+        currentIcon = icon
+        currentVisible = visible
+        currentTransparent = transparent
+        hasTransparentWindowBuffer = renderWithTransparency
+        currentUndecorated = undecorated
+        currentResizable = resizable
+        currentEnabled = enabled
+        currentFocusable = focusable
+        currentAlwaysOnTop = alwaysOnTop
+        currentTitleBar = titleBar
+        currentPlacement = state.placement
+        currentMinimized = state.isMinimized
+        currentPosition = state.position
+        this.onPreviewKeyEvent = onPreviewKeyEvent
+        this.onKeyEvent = onKeyEvent
+        SDL_SetWindowAlwaysOnTop(window, alwaysOnTop)
+        hitTestReference = StableRef.create(this)
+        applyDrawingInsideTitleBar(resizeWindowForInsetChange = false)
+        configureHitTest()
+        applyMinimumSize()
+        applyMaximumSize()
+        applyTitleBarMode()
+        applyPlacement()
+        if (deferInitialShow) {
+            SDL_ShowWindow(window)
+        }
+        if (state.isMinimized) SDL_MinimizeWindow(window)
+        val initialFlags = SDL_GetWindowFlags(window)
+        windowShown = initialFlags and SDL_WINDOW_HIDDEN == 0uL
+        isMaximized = initialFlags and SDL_WINDOW_MAXIMIZED != 0uL
+        when {
+            initialFlags and SDL_WINDOW_FULLSCREEN != 0uL &&
+                currentPlacement != WindowPlacement.Fullscreen ->
+                applyExternalPlacement(WindowPlacement.Fullscreen, requestRender = false)
+            isMaximized && currentPlacement != WindowPlacement.Maximized ->
+                applyExternalPlacement(WindowPlacement.Maximized, requestRender = false)
+        }
+        syncWindowSizeFromSdl(window)
         attachNativeSkiaLayer(
             layer = nativeLayer,
             window = window,
@@ -2357,33 +2408,6 @@ internal class NativeWindowHost(
             } else {
                 null
             }
-        currentTitle = title
-        currentIcon = icon
-        currentVisible = visible
-        currentTransparent = transparent
-        hasTransparentWindowBuffer = renderWithTransparency
-        windowShown = SDL_GetWindowFlags(window) and SDL_WINDOW_HIDDEN == 0uL
-        currentUndecorated = undecorated
-        currentResizable = resizable
-        currentEnabled = enabled
-        currentFocusable = focusable
-        currentAlwaysOnTop = alwaysOnTop
-        currentTitleBar = titleBar
-        currentPlacement = state.placement
-        currentMinimized = state.isMinimized
-        currentPosition = state.position
-        this.onPreviewKeyEvent = onPreviewKeyEvent
-        this.onKeyEvent = onKeyEvent
-        SDL_SetWindowAlwaysOnTop(window, alwaysOnTop)
-        applyPlacement()
-        if (state.isMinimized) SDL_MinimizeWindow(window)
-        isMaximized = SDL_GetWindowFlags(window) and SDL_WINDOW_MAXIMIZED != 0uL
-        hitTestReference = StableRef.create(this)
-        applyDrawingInsideTitleBar()
-        configureHitTest()
-        applyMinimumSize()
-        applyMaximumSize()
-        applyTitleBarMode()
 
         val initialMetrics = queryMetrics(window)
         metrics = initialMetrics
@@ -2651,6 +2675,7 @@ internal class NativeWindowHost(
             SDL_EVENT_WINDOW_SHOWN.toUInt(),
             SDL_EVENT_WINDOW_EXPOSED.toUInt(),
             SDL_EVENT_WINDOW_HIDDEN.toUInt(),
+            SDL_EVENT_WINDOW_ENTER_FULLSCREEN.toUInt(),
             SDL_EVENT_WINDOW_LEAVE_FULLSCREEN.toUInt(),
             SDL_EVENT_WINDOW_MAXIMIZED.toUInt(),
             SDL_EVENT_WINDOW_MINIMIZED.toUInt(),
@@ -2697,10 +2722,7 @@ internal class NativeWindowHost(
                 maximizeRequestPending = false
                 placementAfterFullscreenExit = null
                 isMaximized = true
-                currentPlacement = WindowPlacement.Maximized
-                state.placement = WindowPlacement.Maximized
-                applyResizable()
-                requestRender()
+                applyExternalPlacement(WindowPlacement.Maximized)
             }
             SDL_EVENT_WINDOW_MINIMIZED.toUInt() -> {
                 currentMinimized = true
@@ -2715,13 +2737,16 @@ internal class NativeWindowHost(
                 isMaximized = windowRemainsMaximized
                 currentMinimized = false
                 if (state.placement != WindowPlacement.Fullscreen && !windowRemainsMaximized) {
-                    currentPlacement = WindowPlacement.Floating
-                    state.placement = WindowPlacement.Floating
-                    applyResizable()
+                    applyExternalPlacement(WindowPlacement.Floating, requestRender = false)
                 }
                 state.isMinimized = false
                 updateLifecycle()
                 requestRender()
+            }
+            SDL_EVENT_WINDOW_ENTER_FULLSCREEN.toUInt() -> {
+                maximizeRequestPending = false
+                placementAfterFullscreenExit = null
+                applyExternalPlacement(WindowPlacement.Fullscreen)
             }
             SDL_EVENT_WINDOW_LEAVE_FULLSCREEN.toUInt() -> {
                 when (placementAfterFullscreenExit) {
@@ -2731,18 +2756,29 @@ internal class NativeWindowHost(
                             sdlWindow?.let { kplatform_window_set_maximized(it, 1) != 0 } == true
                         if (!maximizeAccepted) {
                             maximizeRequestPending = false
-                            currentPlacement = WindowPlacement.Floating
-                            state.placement = WindowPlacement.Floating
-                            applyResizable()
+                            applyExternalPlacement(WindowPlacement.Floating)
+                        } else {
+                            syncPlacementUiState()
                         }
-                        requestRender()
                     }
                     WindowPlacement.Floating -> {
                         placementAfterFullscreenExit = null
                         sdlWindow?.let { kplatform_window_set_maximized(it, 0) }
-                        requestRender()
+                        syncPlacementUiState()
                     }
-                    else -> Unit
+                    else -> {
+                        val windowIsMaximized =
+                            sdlWindow?.let {
+                                SDL_GetWindowFlags(it) and SDL_WINDOW_MAXIMIZED != 0uL
+                            } == true
+                        isMaximized = windowIsMaximized
+                        applyExternalPlacement(
+                            placementAfterExternalFullscreenExit(
+                                isMaximized = windowIsMaximized,
+                                previous = placementBeforeFullscreen,
+                            )
+                        )
+                    }
                 }
             }
             SDL_EVENT_WINDOW_MOVED.toUInt() -> {
@@ -2769,12 +2805,7 @@ internal class NativeWindowHost(
             SDL_EVENT_WINDOW_MOUSE_LEAVE.toUInt() ->
                 pointer(PointerEventType.Exit, pointerX, pointerY)
             SDL_EVENT_WINDOW_RESIZED.toUInt() -> {
-                val insets = activeClientFrameInsets()
-                windowWidth = insets.contentWidth(event.window.data1)
-                windowHeight = insets.contentHeight(event.window.data2)
-                if (currentPlacement.persistsFloatingGeometry()) {
-                    state.size = DpSize(windowWidth.dp, windowHeight.dp)
-                }
+                applyContentWindowSize(event.window.data1, event.window.data2)
                 requestRender()
             }
             SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED.toUInt() -> requestRender()
@@ -3546,9 +3577,51 @@ internal class NativeWindowHost(
                 }
             }
         }
+        syncPlacementUiState(requestRender = false)
+    }
+
+    private fun applyExternalPlacement(
+        placement: WindowPlacement,
+        requestRender: Boolean = true,
+    ) {
+        if (placement == WindowPlacement.Fullscreen) {
+            updateCurrentPlacement(WindowPlacement.Fullscreen)
+        } else {
+            currentPlacement = placement
+        }
+        state.placement = placement
+        syncPlacementUiState(requestRender = requestRender)
+    }
+
+    private fun syncPlacementUiState(requestRender: Boolean = true) {
         applyResizable()
         updateTitleBarInset()
         updateWindowShadow()
+        if (requestRender) requestRender()
+    }
+
+    private fun syncWindowSizeFromSdl(window: CPointer<SDL_Window>) = memScoped {
+        val actualWidth = alloc<IntVar>()
+        val actualHeight = alloc<IntVar>()
+        if (SDL_GetWindowSize(window, actualWidth.ptr, actualHeight.ptr)) {
+            applyContentWindowSize(actualWidth.value, actualHeight.value, onlyIfChanged = true)
+        }
+    }
+
+    private fun applyContentWindowSize(
+        surfaceWidth: Int,
+        surfaceHeight: Int,
+        onlyIfChanged: Boolean = false,
+    ) {
+        val insets = activeClientFrameInsets()
+        val contentWidth = insets.contentWidth(surfaceWidth)
+        val contentHeight = insets.contentHeight(surfaceHeight)
+        if (onlyIfChanged && contentWidth == windowWidth && contentHeight == windowHeight) return
+        windowWidth = contentWidth
+        windowHeight = contentHeight
+        if (currentPlacement.persistsFloatingGeometry()) {
+            state.size = DpSize(windowWidth.dp, windowHeight.dp)
+        }
     }
 
     private fun updateCurrentPlacement(placement: WindowPlacement) {
@@ -3575,7 +3648,7 @@ internal class NativeWindowHost(
         }
     }
 
-    private fun applyDrawingInsideTitleBar() {
+    private fun applyDrawingInsideTitleBar(resizeWindowForInsetChange: Boolean = true) {
         val window = sdlWindow ?: return
         val wasDrawingInsideTitleBar = isDrawingInsideTitleBar
         val enable = currentTitleBar !is TitleBar.Native && !currentUndecorated
@@ -3602,7 +3675,8 @@ internal class NativeWindowHost(
         // the caller's explicit undecorated setting after the platform hook has been reset.
         if (currentUndecorated) SDL_SetWindowBordered(window, false)
         if (
-            wasDrawingInsideTitleBar != isDrawingInsideTitleBar &&
+            resizeWindowForInsetChange &&
+                wasDrawingInsideTitleBar != isDrawingInsideTitleBar &&
                 currentPlacement.persistsFloatingGeometry()
         ) {
             val insets = activeClientFrameInsets()
