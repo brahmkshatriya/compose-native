@@ -2118,6 +2118,11 @@ internal class NativeWindowHost(
     private var placementAfterFullscreenExit: WindowPlacement? = null
     private var currentMinimized = false
     private var currentPosition: WindowPosition = WindowPosition.PlatformDefault
+    // Last placement and size requested through composition that the host has already consumed.
+    // The first composition captures [WindowState] before [open] synchronizes it with the
+    // compositor, so update() must ignore requests that did not change since window creation.
+    private var consumedPlacementRequest: WindowPlacement? = null
+    private var consumedSizeRequest: DpSize = DpSize.Unspecified
     private var onPreviewKeyEvent: (KeyEvent) -> Boolean = { false }
     private var onKeyEvent: (KeyEvent) -> Boolean = { false }
     private var closed = false
@@ -2236,6 +2241,8 @@ internal class NativeWindowHost(
     ) {
         this.closeRequest = closeRequest
         val initialSize = state.size
+        consumedPlacementRequest = state.placement
+        consumedSizeRequest = initialSize
         val defaultSize by lazy { defaultPlatformWindowSize() }
         windowWidth =
             if (initialSize.width.isSpecified) initialSize.width.value.roundToInt().coerceAtLeast(1)
@@ -2593,7 +2600,9 @@ internal class NativeWindowHost(
             SDL_SetWindowAlwaysOnTop(window, alwaysOnTop)
             currentAlwaysOnTop = alwaysOnTop
         }
-        if (requestedPlacement != currentPlacement) {
+        val placementRequestChanged = requestedPlacement != consumedPlacementRequest
+        consumedPlacementRequest = requestedPlacement
+        if (placementRequestChanged && requestedPlacement != currentPlacement) {
             updateCurrentPlacement(requestedPlacement)
             applyPlacement()
             requestRender()
@@ -2629,19 +2638,25 @@ internal class NativeWindowHost(
             if (requestedSize.height.isSpecified)
                 requestedSize.height.value.roundToInt().coerceAtLeast(1)
             else windowHeight
-        if (
-            currentPlacement.persistsFloatingGeometry() &&
-                (requestedWidth != windowWidth || requestedHeight != windowHeight)
-        ) {
-            windowWidth = requestedWidth
-            windowHeight = requestedHeight
-            val insets = activeClientFrameInsets()
-            SDL_SetWindowSize(
-                window,
-                requestedWidth + insets.horizontal,
-                requestedHeight + insets.vertical,
-            )
-            requestRender()
+        // Keep size requests made while maximized or fullscreen pending until floating geometry
+        // is active again.
+        if (currentPlacement.persistsFloatingGeometry()) {
+            val sizeRequestChanged = requestedSize != consumedSizeRequest
+            consumedSizeRequest = requestedSize
+            if (
+                sizeRequestChanged &&
+                    (requestedWidth != windowWidth || requestedHeight != windowHeight)
+            ) {
+                windowWidth = requestedWidth
+                windowHeight = requestedHeight
+                val insets = activeClientFrameInsets()
+                SDL_SetWindowSize(
+                    window,
+                    requestedWidth + insets.horizontal,
+                    requestedHeight + insets.vertical,
+                )
+                requestRender()
+            }
         }
         updateAccessibility()
     }
@@ -3580,10 +3595,7 @@ internal class NativeWindowHost(
         syncPlacementUiState(requestRender = false)
     }
 
-    private fun applyExternalPlacement(
-        placement: WindowPlacement,
-        requestRender: Boolean = true,
-    ) {
+    private fun applyExternalPlacement(placement: WindowPlacement, requestRender: Boolean = true) {
         if (placement == WindowPlacement.Fullscreen) {
             updateCurrentPlacement(WindowPlacement.Fullscreen)
         } else {
