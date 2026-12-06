@@ -3,11 +3,12 @@
 package org.jetbrains.compose.resources
 
 import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.toKString
+import kotlinx.cinterop.usePinned
 import platform.Foundation.NSBundle
 import platform.posix.F_OK
 import platform.posix.SEEK_END
@@ -83,14 +84,16 @@ private fun readFile(path: String, offset: Long, requestedSize: Long?): ByteArra
         val available = total - safeOffset
         val size = (requestedSize ?: available).coerceIn(0, available)
         if (size > Int.MAX_VALUE) throw MissingResourceException(path, "Resource is too large")
-        if (fseek(file, safeOffset, SEEK_SET) != 0) throw MissingResourceException(path, "Could not seek")
+        if (fseek(file, safeOffset, SEEK_SET) != 0)
+            throw MissingResourceException(path, "Could not seek")
         if (size == 0L) return ByteArray(0)
-        return memScoped {
-            val buffer = allocArray<ByteVar>(size.toInt())
-            val read = fread(buffer, 1.convert(), size.convert(), file).toLong()
-            if (read != size) throw MissingResourceException(path, "Expected $size bytes, read $read")
-            buffer.readBytes(size.toInt())
+        val bytes = ByteArray(size.toInt())
+        bytes.usePinned { pinned ->
+            val read = fread(pinned.addressOf(0), 1.convert(), size.convert(), file).toLong()
+            if (read != size)
+                throw MissingResourceException(path, "Expected $size bytes, read $read")
         }
+        return bytes
     } finally {
         fclose(file)
     }
