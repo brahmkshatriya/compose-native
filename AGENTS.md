@@ -37,7 +37,7 @@ The AndroidX version merged into `jb-main` does not establish a Compose Multipla
 - Flattened local snapshot base: `c1f04f0b9b7acda3849d76fe0d271f7255ad827c`
 - Upstream release tag: `v1.13.0`
 - Last integrated upstream tip: `81dc27113bb08670ce8db88a70bdb2bff2328c06`
-- Local single-parent integration commit: `f71201e9b382d99d554e6d8c031973bf205def6f`
+- Local single-parent integration commit: `3887f84f1c290ea8f028cbddf6a70745f6a7450b`
 
 Record the release tag, the commit it points to, and the local integration commit after each sync.
 
