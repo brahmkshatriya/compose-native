@@ -136,7 +136,7 @@ class NativeRootMetadataTest(unittest.TestCase):
                 ],
             }],
         }))
-        upstream = "1.13.0-rc01"
+        upstream = "1.13.0"
         metadata.rewrite_module_dependency_groups(
             root, "dev.brahmkshatriya", VERSION, {"compose": upstream},
             "dev.brahmkshatriya.skiko", "0.156.1",
