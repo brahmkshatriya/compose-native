@@ -20,6 +20,7 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.bundling.Zip
 import org.gradle.work.DisableCachingByDefault
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
 
 @DisableCachingByDefault(because = "Assembles a platform-specific Windows distribution")
 abstract class PrepareWindowsDistributionTask : DefaultTask() {
@@ -111,6 +112,7 @@ internal fun Project.configureWindowsPackaging(target: DesktopNativeTarget) {
             )
         }
     configureWindowsSdlLinker(target, sdl)
+    configureWindowsSubsystemLinker(target, extension)
     val icu = configureWindowsIcuData()
     configureWindowsExecutableRuntimeCopyTasks(target, extension, sdl, cxxRuntime, icu)
     val linkTaskName = "linkReleaseExecutable$binaryTaskSuffix"
@@ -265,6 +267,41 @@ private fun Project.configureWindowsSdlLinker(
         tasks.findByName("link${buildType}Executable$binaryTaskSuffix")?.dependsOn(sdl)
     }
 }
+
+private fun Project.configureWindowsSubsystemLinker(
+    target: DesktopNativeTarget,
+    extension: ComposeNativeApplicationExtension,
+) {
+    if (extension.windowsConsole.get()) return
+    val nativeTarget = kotlinNativeTargets().getByName(target.sourceSetPrefix)
+    (nativeTarget.nativeBinaries() as Iterable<*>)
+        .filterNotNull()
+        .filter { binary ->
+            binary.isNativeExecutable() &&
+                binary.nativeBuildType() == NativeBuildType.RELEASE &&
+                !hasWindowsSubsystemLinkerOption(binary.nativeLinkerOptions())
+        }
+        .forEach { binary -> binary.addNativeLinkerOptions(listOf(WINDOWS_GUI_SUBSYSTEM_FLAG)) }
+}
+
+internal fun hasWindowsSubsystemLinkerOption(options: Iterable<String>): Boolean =
+    options.any { option ->
+        val flags =
+            if (option.startsWith("-Wl,")) option.removePrefix("-Wl,").split(',')
+            else listOf(option)
+        flags.any { flag ->
+            flag == "-mwindows" ||
+                flag == "-mconsole" ||
+                flag == "-subsystem" ||
+                flag == "--subsystem" ||
+                flag.startsWith("-subsystem=") ||
+                flag.startsWith("--subsystem=") ||
+                flag.startsWith("-subsystem:") ||
+                flag.startsWith("--subsystem:")
+        }
+    }
+
+private const val WINDOWS_GUI_SUBSYSTEM_FLAG = "-Wl,--subsystem,windows"
 
 private fun Project.configureWindowsIcuData() =
     dependencies.let { projectDependencies ->

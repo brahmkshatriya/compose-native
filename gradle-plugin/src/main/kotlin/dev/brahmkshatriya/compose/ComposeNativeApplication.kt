@@ -40,6 +40,7 @@ abstract class ComposeNativeApplicationExtension @Inject constructor(objects: Ob
     val windowsSdlSha256: Property<String> = objects.property(String::class.java)
     val windowsWixExecutable: Property<String> = objects.property(String::class.java)
     val windowsNsisExecutable: Property<String> = objects.property(String::class.java)
+    val windowsConsole: Property<Boolean> = objects.property(Boolean::class.java)
 }
 
 internal fun Project.createComposeNativeApplicationExtension() {
@@ -79,6 +80,7 @@ internal fun Project.createComposeNativeApplicationExtension() {
             windowsSdlSha256.convention(DEFAULT_WINDOWS_SDL_SHA256)
             windowsWixExecutable.convention(providers.environmentVariable("COMPOSE_WINDOWS_WIX"))
             windowsNsisExecutable.convention(providers.environmentVariable("COMPOSE_WINDOWS_NSIS"))
+            windowsConsole.convention(false)
             configureNativeLibraryConventions(this)
         }
 }

@@ -237,6 +237,15 @@ class DesktopNativeApplicationFunctionalTest {
                                 check(("-L" + file("custom linker path").absolutePath) in options) { options }
                                 check(("-lEGL" in options) == name.startsWith("linux")) { options }
                                 check(("-lSDL3" in options) == name.startsWith("macos")) { options }
+                                val buildType = binary.javaClass.methods
+                                    .first { it.name == "getBuildType" && it.parameterCount == 0 }
+                                    .invoke(binary)
+                                check(
+                                    ("-Wl,--subsystem,windows" in options) ==
+                                        (name == "mingwX64" && buildType.toString() == "RELEASE")
+                                ) {
+                                    "" + name + " " + buildType + ": " + options
+                                }
                                 val platformPaths = options.filterIsInstance<String>().filter { it.contains("libraries/") }
                                 if (name == "mingwX64") check(platformPaths.isEmpty())
                                 else {
@@ -438,5 +447,160 @@ class DesktopNativeApplicationFunctionalTest {
             )
         assertTrue(mergedResources.resolve("from-main.txt").isFile)
         assertTrue(mergedResources.resolve("from-kmp.txt").isFile)
+    }
+
+    @Test
+    fun configuresWindowsGuiSubsystemOnlyForReleaseExecutablesUnlessOptedOut() {
+        val projectDir = createTempDirectory("compose-native-windows-subsystem-test").toFile()
+        projectDir.deleteOnExit()
+        projectDir
+            .resolve("settings.gradle.kts")
+            .writeText(
+                """
+                pluginManagement {
+                    repositories {
+                        mavenCentral()
+                        gradlePluginPortal()
+                    }
+                }
+                dependencyResolutionManagement { repositories { mavenCentral() } }
+                rootProject.name = "compose-native-windows-subsystem-test"
+                include(":defaultApp", ":consoleApp", ":explicitSubsystemApp")
+                """
+                    .trimIndent()
+            )
+        listOf(
+                "defaultApp" to
+                    """
+                    import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
+
+                    plugins {
+                        kotlin("multiplatform") version "$functionalTestKotlinVersion"
+                        id("dev.brahmkshatriya.compose")
+                    }
+
+                    kotlin {
+                        mingwX64 {
+                            binaries.executable(listOf(NativeBuildType.DEBUG, NativeBuildType.RELEASE)) {
+                                entryPoint = "com.example.main"
+                            }
+                        }
+                    }
+                    """,
+                "consoleApp" to
+                    """
+                    import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
+
+                    plugins {
+                        kotlin("multiplatform") version "$functionalTestKotlinVersion"
+                        id("dev.brahmkshatriya.compose")
+                    }
+
+                    kotlin {
+                        mingwX64 {
+                            binaries.executable(listOf(NativeBuildType.DEBUG, NativeBuildType.RELEASE)) {
+                                entryPoint = "com.example.main"
+                            }
+                        }
+                    }
+
+                    composeNativeApplication {
+                        windowsConsole.set(true)
+                    }
+                    """,
+                "explicitSubsystemApp" to
+                    """
+                    import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
+
+                    plugins {
+                        kotlin("multiplatform") version "$functionalTestKotlinVersion"
+                        id("dev.brahmkshatriya.compose")
+                    }
+
+                    kotlin {
+                        mingwX64 {
+                            binaries.executable(listOf(NativeBuildType.RELEASE)) {
+                                entryPoint = "com.example.main"
+                                linkerOpts("-Wl,--subsystem,console")
+                            }
+                        }
+                    }
+                    """,
+            )
+            .forEach { (name, buildScript) ->
+                projectDir.resolve(name).mkdirs()
+                projectDir.resolve("$name/build.gradle.kts").writeText(buildScript.trimIndent())
+            }
+
+        projectDir
+            .resolve("build.gradle.kts")
+            .writeText(
+                """
+                evaluationDependsOnChildren()
+
+                val targetsByProject =
+                    listOf(":defaultApp", ":consoleApp", ":explicitSubsystemApp").associateWith { path ->
+                        val kotlinExtension = project(path).extensions.getByName("kotlin")
+                        val targets = kotlinExtension.javaClass.methods
+                            .first { it.name == "getTargets" && it.parameterCount == 0 }
+                            .invoke(kotlinExtension) as org.gradle.api.NamedDomainObjectContainer<*>
+                        targets.getByName("mingwX64")!!
+                    }
+
+                tasks.register("verifyWindowsSubsystem") {
+                    doLast {
+                        fun binaryOptions(target: Any): Map<String, List<*>> {
+                            val binaries = target.javaClass.methods
+                                .first { it.name == "getBinaries" && it.parameterCount == 0 }
+                                .invoke(target) as Iterable<*>
+                            return binaries.filterNotNull().associate { binary ->
+                                val name = binary.javaClass.methods
+                                    .first { it.name == "getName" && it.parameterCount == 0 }
+                                    .invoke(binary) as String
+                                val options = binary.javaClass.methods
+                                    .first { it.name == "getLinkerOpts" && it.parameterCount == 0 }
+                                    .invoke(binary) as List<*>
+                                name to options
+                            }
+                        }
+
+                        val defaultBinaries = binaryOptions(targetsByProject.getValue(":defaultApp"))
+                        check("-Wl,--subsystem,windows" in defaultBinaries.getValue("releaseExecutable")) {
+                            defaultBinaries
+                        }
+                        check("-Wl,--subsystem,windows" !in defaultBinaries.getValue("debugExecutable")) {
+                            defaultBinaries
+                        }
+                        val defaultTestBinary = defaultBinaries.entries.first { (name, _) ->
+                            name.endsWith("Test")
+                        }
+                        check("-Wl,--subsystem,windows" !in defaultTestBinary.value) {
+                            defaultBinaries
+                        }
+
+                        val consoleBinaries = binaryOptions(targetsByProject.getValue(":consoleApp"))
+                        check("-Wl,--subsystem,windows" !in consoleBinaries.getValue("releaseExecutable")) {
+                            consoleBinaries
+                        }
+                        check("-Wl,--subsystem,windows" !in consoleBinaries.getValue("debugExecutable")) {
+                            consoleBinaries
+                        }
+
+                        val explicitBinaries =
+                            binaryOptions(targetsByProject.getValue(":explicitSubsystemApp"))
+                        val explicitRelease = explicitBinaries.getValue("releaseExecutable")
+                        check("-Wl,--subsystem,console" in explicitRelease) { explicitBinaries }
+                        check("-Wl,--subsystem,windows" !in explicitRelease) { explicitBinaries }
+                    }
+                }
+                """
+                    .trimIndent()
+            )
+
+        GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments("verifyWindowsSubsystem", "--no-configuration-cache")
+            .build()
     }
 }

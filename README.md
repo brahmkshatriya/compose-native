@@ -253,7 +253,9 @@ uses NSIS (`makensis`). The tools are discovered from PATH/common Windows instal
 be configured with `windowsWixExecutable` / `windowsNsisExecutable` or the
 `COMPOSE_WINDOWS_WIX` / `COMPOSE_WINDOWS_NSIS` environment variables. Both installers consume the
 same staged Windows distribution as the zip, including SDL 3, MinGW runtime DLLs, Skiko ICU data,
-Compose resources, and configured `windowsX64RuntimeFiles`.
+Compose resources, and configured `windowsX64RuntimeFiles`. Windows x64 release executables link
+with `-Wl,--subsystem,windows` by default so no console window opens; set `windowsConsole.set(true)`
+in `composeNativeApplication` to keep a console window.
 
 For macOS, configure the native executable explicitly:
 

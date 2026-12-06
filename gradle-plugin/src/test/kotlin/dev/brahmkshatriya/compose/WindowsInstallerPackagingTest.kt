@@ -110,6 +110,19 @@ class WindowsInstallerPackagingTest {
         )
     }
 
+    @Test
+    fun detectsExplicitWindowsSubsystemLinkerOptions() {
+        assertTrue(hasWindowsSubsystemLinkerOption(listOf("-Wl,--subsystem,windows")))
+        assertTrue(hasWindowsSubsystemLinkerOption(listOf("-Wl,--subsystem,console")))
+        assertTrue(hasWindowsSubsystemLinkerOption(listOf("-Wl,--subsystem=console")))
+        assertTrue(hasWindowsSubsystemLinkerOption(listOf("-Wl,-subsystem,windows")))
+        assertTrue(hasWindowsSubsystemLinkerOption(listOf("-Wl,--gc-sections,--subsystem,console")))
+        assertTrue(hasWindowsSubsystemLinkerOption(listOf("-mwindows")))
+        assertTrue(hasWindowsSubsystemLinkerOption(listOf("-mconsole")))
+        assertFalse(hasWindowsSubsystemLinkerOption(emptyList()))
+        assertFalse(hasWindowsSubsystemLinkerOption(listOf("-lSDL3", "-L/path/--subsystem/lib")))
+    }
+
     private fun sampleDistribution(): File {
         val directory = createTempDirectory("compose-native-windows-installer-test").toFile()
         directory.deleteOnExit()

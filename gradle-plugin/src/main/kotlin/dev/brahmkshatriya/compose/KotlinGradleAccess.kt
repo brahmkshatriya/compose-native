@@ -57,6 +57,13 @@ internal fun Any.addNativeLinkerOptions(options: List<String>) {
         ?.invoke(this, options)
 }
 
+internal fun Any.nativeLinkerOptions(): List<String> =
+    (javaClass.methods
+            .firstOrNull { it.name == "getLinkerOpts" && it.parameterCount == 0 }
+            ?.invoke(this) as? Iterable<*>)
+        ?.filterIsInstance<String>()
+        .orEmpty()
+
 internal fun Any.dependsOnSourceSet(sourceSet: Any) {
     javaClass.methods
         .single { it.name == "dependsOn" && it.parameterCount == 1 }

@@ -106,8 +106,9 @@ composeNativeApplication {
 
 Executable linker defaults follow the **target**, independently of the build host: Linux receives
 EGL and architecture-specific library paths, macOS receives SDL and Homebrew search paths, and
-Windows uses the plugin's downloaded SDL import library. Applications do not need OS checks or
-`linkerOpts` for these dependencies. System development libraries must still be installed.
+Windows uses the plugin's downloaded SDL import library and links release executables with
+`-Wl,--subsystem,windows` so no console window opens at launch. Applications do not need OS checks
+or `linkerOpts` for these defaults. System development libraries must still be installed.
 
 For custom installations or cross-compilation, configure `linuxX64LibraryDirectories`,
 `linuxArm64LibraryDirectories`, `macosX64LibraryDirectories`, or `macosArm64LibraryDirectories`.
@@ -136,7 +137,8 @@ Compose resources in `Contents/Resources`, runtime dylibs in `Contents/Framework
 Mach-O load paths, and ad-hoc signs the `.app` before creating the DMG. Additional platform
 runtimes can be supplied with `linuxX64RuntimeFiles`, `linuxArm64RuntimeFiles`,
 `macosX64RuntimeFiles`, `macosArm64RuntimeFiles`, or `windowsX64RuntimeFiles`.
-`stripLinuxExecutable` and `bundleSdl` can be changed in `composeNativeApplication` when needed.
+`stripLinuxExecutable`, `bundleSdl`, and `windowsConsole` (set to `true` to keep a console window on
+Windows release executables) can be changed in `composeNativeApplication` when needed.
 Developer ID signing and notarization remain the application/release pipeline's responsibility.
 
 ## Maintaining the plugin
