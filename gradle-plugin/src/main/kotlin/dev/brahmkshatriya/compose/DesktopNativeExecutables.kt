@@ -5,12 +5,17 @@ import org.gradle.api.Project
 import org.gradle.api.tasks.Exec
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
 
+internal fun Project.defaultDesktopNativeTargets(): List<DesktopNativeTarget> {
+    val includeMacosX64 = kotlinMultiplatformPluginVersion().supportsMacosX64Target()
+    return DESKTOP_NATIVE_TARGETS.filter { includeMacosX64 || it.sourceSetPrefix != "macosX64" }
+}
+
 internal fun Project.selectDesktopNativeExecutableTargets(): List<DesktopNativeTarget> {
     val targetNames = kotlinNativeTargets().names
     return DESKTOP_NATIVE_TARGETS.filter { it.sourceSetPrefix in targetNames }
         .ifEmpty {
             createDesktopNativeTargets()
-            DESKTOP_NATIVE_TARGETS
+            defaultDesktopNativeTargets()
         }
 }
 
@@ -39,8 +44,10 @@ internal fun Project.configureDesktopNativeExecutable(
 
 internal fun Project.createDesktopNativeTargets() {
     val targets = kotlinNativeTargets()
-    DESKTOP_NATIVE_TARGET_SOURCE_SETS.values.forEach { targetName ->
-        if (targetName !in targets.names) createKotlinNativeTarget(targetName)
+    defaultDesktopNativeTargets().forEach { target ->
+        if (target.sourceSetPrefix !in targets.names) {
+            createKotlinNativeTarget(target.sourceSetPrefix)
+        }
     }
 }
 

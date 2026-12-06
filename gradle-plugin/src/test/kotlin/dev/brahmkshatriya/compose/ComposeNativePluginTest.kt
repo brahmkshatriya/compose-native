@@ -15,6 +15,16 @@ class ComposeNativePluginTest {
     }
 
     @Test
+    fun omitsMacosX64FromDefaultDesktopTargetsStartingWithKotlin25() {
+        assertEquals(true, null.supportsMacosX64Target())
+        assertEquals(true, "2.3.20-release-208".supportsMacosX64Target())
+        assertEquals(true, "2.4.21".supportsMacosX64Target())
+        assertEquals(false, "2.5.0".supportsMacosX64Target())
+        assertEquals(false, "2.5.1-Beta1".supportsMacosX64Target())
+        assertEquals(false, "3.0.0".supportsMacosX64Target())
+    }
+
+    @Test
     fun doesNotRegisterAProjectExtension() {
         val project = ProjectBuilder.builder().build()
 

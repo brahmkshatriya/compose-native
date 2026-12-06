@@ -4,24 +4,26 @@ import org.gradle.api.Project
 
 internal fun Project.enableRequestedCoordinateMatching() {
     pluginManager.withPlugin(KOTLIN_MULTIPLATFORM_PLUGIN_ID) {
-        val kotlinPluginVersion =
-            plugins
-                .getPlugin(KOTLIN_MULTIPLATFORM_PLUGIN_ID)
-                .javaClass
-                .`package`
-                .implementationVersion
-        if (kotlinPluginVersion.requiresRequestedCoordinateMatchingFlag()) {
+        if (kotlinMultiplatformPluginVersion().requiresRequestedCoordinateMatchingFlag()) {
             extensions.extraProperties.set(KMP_MATCH_REQUESTED_COORDINATES_PROPERTY, true)
         }
     }
 }
 
-internal fun String?.requiresRequestedCoordinateMatchingFlag(): Boolean {
+internal fun Project.kotlinMultiplatformPluginVersion(): String? =
+    plugins.findPlugin(KOTLIN_MULTIPLATFORM_PLUGIN_ID)?.javaClass?.`package`?.implementationVersion
+
+internal fun String?.requiresRequestedCoordinateMatchingFlag(): Boolean =
+    isKotlinBelow(major = 2, minor = 4)
+
+internal fun String?.supportsMacosX64Target(): Boolean = isKotlinBelow(major = 2, minor = 5)
+
+private fun String?.isKotlinBelow(major: Int, minor: Int): Boolean {
     if (this == null) return true
     val components = substringBefore('-').split('.')
-    val major = components.getOrNull(0)?.toIntOrNull() ?: return true
-    val minor = components.getOrNull(1)?.toIntOrNull() ?: return true
-    return major < 2 || major == 2 && minor < 4
+    val parsedMajor = components.getOrNull(0)?.toIntOrNull() ?: return true
+    val parsedMinor = components.getOrNull(1)?.toIntOrNull() ?: return true
+    return parsedMajor < major || (parsedMajor == major && parsedMinor < minor)
 }
 
 internal const val KOTLIN_MULTIPLATFORM_PLUGIN_ID = "org.jetbrains.kotlin.multiplatform"
