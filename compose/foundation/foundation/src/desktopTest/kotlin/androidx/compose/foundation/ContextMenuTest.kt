@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.TextContextMenu
 import androidx.compose.foundation.text.TextContextMenuArea
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +52,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isPopup
@@ -69,8 +71,10 @@ import androidx.compose.ui.unit.dp
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import java.awt.datatransfer.StringSelection
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import org.junit.Test
+
 
 @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
 class ContextMenuTest {
@@ -87,11 +91,20 @@ class ContextMenuTest {
             Layout(
                 content = {
                     val state = ContextMenuState()
-                    state.status = ContextMenuState.Status.Open(Rect(Offset(1f, 1f), 0f))
+                    state.status = ContextMenuState.Status.Open(
+                        Rect(Offset(1f, 1f), 0f)
+                    )
 
                     ContextMenuArea(
-                        items = { listOf(ContextMenuItem(label = "Copy", onClick = {})) },
-                        state = state,
+                        items = {
+                            listOf(
+                                ContextMenuItem(
+                                    label = "Copy",
+                                    onClick = {}
+                                )
+                            )
+                        },
+                        state = state
                     ) {
                         Box(content = {})
                     }
@@ -99,7 +112,7 @@ class ContextMenuTest {
                 measurePolicy = { measurables, _ ->
                     childrenCount = measurables.size
                     layout(0, 0) {}
-                },
+                }
             )
         }
 
@@ -114,90 +127,89 @@ class ContextMenuTest {
     fun `different items for different selections in btf2`() =
         `different items for different selections in textfield`(useBtf2 = true)
 
+
     // https://youtrack.jetbrains.com/issue/CMP-7083/Context-menu-on-desktop-shows-incorrect-items-after-the-second-showing
-    private fun `different items for different selections in textfield`(useBtf2: Boolean) =
-        runContextMenuTest {
-            val localization =
-                object : PlatformLocalization {
-                    override val copy = "copy"
-                    override val cut = "cut"
-                    override val paste = "paste"
-                    override val selectAll = "selectAll"
-                }
+    private fun `different items for different selections in textfield`(
+        useBtf2: Boolean
+    ) = runContextMenuTest {
+        val localization = object : PlatformLocalization {
+            override val copy = "copy"
+            override val cut = "cut"
+            override val paste = "paste"
+            override val selectAll = "selectAll"
+        }
 
-            val clipboard =
-                object : Clipboard {
-                    val text = StringSelection("text")
-                    val clipEntry = ClipEntry(text)
+        val clipboard = object : Clipboard {
+            val text = StringSelection("text")
+            val clipEntry = ClipEntry(text)
 
-                    val mockPlatformClipboard =
-                        java.awt.datatransfer.Clipboard("test").apply {
-                            this.setContents(text, null)
-                        }
-
-                    override suspend fun getClipEntry(): ClipEntry? {
-                        return clipEntry
-                    }
-
-                    override suspend fun setClipEntry(clipEntry: ClipEntry?) {
-                        TODO("Not yet implemented")
-                    }
-
-                    override val nativeClipboard: NativeClipboard
-                        get() = mockPlatformClipboard
-                }
-            val navEventInput = DirectNavigationEventInput()
-
-            setContent {
-                CompositionLocalProvider(
-                    LocalLocalization provides localization,
-                    LocalClipboard provides clipboard,
-                ) {
-                    val owner = LocalNavigationEventDispatcherOwner.current
-                    LaunchedEffect(owner) {
-                        owner?.navigationEventDispatcher?.addInput(navEventInput)
-                    }
-                    if (useBtf2) {
-                        BasicTextField(
-                            rememberTextFieldState("Text"),
-                            Modifier.testTag("textfield"),
-                        )
-                    } else {
-                        BasicTextField("Text", {}, Modifier.testTag("textfield"))
-                    }
-                }
+            val mockPlatformClipboard = java.awt.datatransfer.Clipboard("test").apply {
+                this.setContents(text, null)
             }
 
-            onNodeWithText(localization.copy).assertDoesNotExist()
-            onNodeWithText(localization.cut).assertDoesNotExist()
-            onNodeWithText(localization.paste).assertDoesNotExist()
-            onNodeWithText(localization.selectAll).assertDoesNotExist()
+            override suspend fun getClipEntry(): ClipEntry {
+                return clipEntry
+            }
 
-            onNodeWithTag("textfield").performMouseInput { rightClick() }
-            onNodeWithText(localization.copy).assertIsNotEnabled()
-            onNodeWithText(localization.cut).assertIsNotEnabled()
-            onNodeWithText(localization.paste).assertExists()
-            onNodeWithText(localization.selectAll).assertExists()
+            override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                TODO("Not yet implemented")
+            }
 
-            navEventInput.backCompleted()
-            onNodeWithText(localization.copy).assertDoesNotExist()
-            onNodeWithText(localization.cut).assertDoesNotExist()
-            onNodeWithText(localization.paste).assertDoesNotExist()
-            onNodeWithText(localization.selectAll).assertDoesNotExist()
-
-            onNodeWithTag("textfield").performTextInputSelection(TextRange(0, "Text".length))
-            onNodeWithTag("textfield").performMouseInput { rightClick() }
-            onNodeWithText(localization.copy).assertExists()
-            onNodeWithText(localization.cut).assertExists()
-            onNodeWithText(localization.paste).assertExists()
-            onNodeWithText(localization.selectAll).assertIsNotEnabled()
-
-            navEventInput.backCompleted()
-            onNodeWithText(localization.copy).assertDoesNotExist()
-            onNodeWithText(localization.cut).assertDoesNotExist()
-            onNodeWithText(localization.paste).assertDoesNotExist()
-            onNodeWithText(localization.selectAll).assertDoesNotExist()
+            @Suppress("DeprecatedCallableAddReplaceWith")
+            @Deprecated("Use platform-specific extension to get platform reference")
+            override val nativeClipboard: NativeClipboard
+                get() = mockPlatformClipboard
         }
+        val navEventInput = DirectNavigationEventInput()
+
+        setContent {
+            CompositionLocalProvider(
+                LocalLocalization provides localization,
+                LocalClipboard provides clipboard
+            ) {
+                val owner = LocalNavigationEventDispatcherOwner.current
+                LaunchedEffect(owner) {
+                    owner?.navigationEventDispatcher?.addInput(navEventInput)
+                }
+                if (useBtf2) {
+                    BasicTextField(rememberTextFieldState("Text"), Modifier.testTag("textfield"))
+                } else {
+                    @Suppress("DEPRECATION")
+                    BasicTextField("Text", {}, Modifier.testTag("textfield"))
+                }
+            }
+        }
+
+        onNodeWithText(localization.copy).assertDoesNotExist()
+        onNodeWithText(localization.cut).assertDoesNotExist()
+        onNodeWithText(localization.paste).assertDoesNotExist()
+        onNodeWithText(localization.selectAll).assertDoesNotExist()
+
+        onNodeWithTag("textfield").performMouseInput { rightClick() }
+        onNodeWithText(localization.copy).assertIsNotEnabled()
+        onNodeWithText(localization.cut).assertIsNotEnabled()
+        onNodeWithText(localization.paste).assertExists()
+        onNodeWithText(localization.selectAll).assertExists()
+
+        navEventInput.backCompleted()
+        onNodeWithText(localization.copy).assertDoesNotExist()
+        onNodeWithText(localization.cut).assertDoesNotExist()
+        onNodeWithText(localization.paste).assertDoesNotExist()
+        onNodeWithText(localization.selectAll).assertDoesNotExist()
+
+        onNodeWithTag("textfield").performTextInputSelection(TextRange(0, "Text".length))
+        onNodeWithTag("textfield").performMouseInput { rightClick() }
+        onNodeWithText(localization.copy).assertExists()
+        onNodeWithText(localization.cut).assertExists()
+        onNodeWithText(localization.paste).assertExists()
+        onNodeWithText(localization.selectAll).assertIsNotEnabled()
+
+        navEventInput.backCompleted()
+        onNodeWithText(localization.copy).assertDoesNotExist()
+        onNodeWithText(localization.cut).assertDoesNotExist()
+        onNodeWithText(localization.paste).assertDoesNotExist()
+        onNodeWithText(localization.selectAll).assertDoesNotExist()
+    }
 
     @Test
     fun contextMenuClosesAfterMenuItemSelection_btf1() =
@@ -208,32 +220,33 @@ class ContextMenuTest {
         contextMenuClosesAfterMenuItemSelection(useBtf2 = true)
 
     private fun contextMenuClosesAfterMenuItemSelection(useBtf2: Boolean) = runContextMenuTest {
-        val localization =
-            object : PlatformLocalization {
-                override val copy = "copy"
-                override val cut = "cut"
-                override val paste = "paste"
-                override val selectAll = "selectAll"
-            }
+
+        val localization = object : PlatformLocalization {
+            override val copy = "copy"
+            override val cut = "cut"
+            override val paste = "paste"
+            override val selectAll = "selectAll"
+        }
 
         setContent {
             CompositionLocalProvider(LocalLocalization provides localization) {
                 if (useBtf2) {
                     BasicTextField(
                         rememberTextFieldState("Text", initialSelection = TextRange(0, 4)),
-                        Modifier.testTag("textfield"),
+                        Modifier.testTag("textfield")
                     )
                 } else {
+                    @Suppress("DEPRECATION")
                     BasicTextField(
                         value = TextFieldValue("Text", selection = TextRange(0, 4)),
                         onValueChange = {},
-                        modifier = Modifier.testTag("textfield"),
+                        modifier = Modifier.testTag("textfield")
                     )
                 }
             }
         }
 
-        onNodeWithTag("textfield").performMouseInput { rightClick(Offset(1f, height / 2f)) }
+        onNodeWithTag("textfield").performMouseInput { rightClick(Offset(1f, height/2f)) }
         onNodeWithText(localization.copy).apply {
             assertExists()
             performClick()
@@ -245,19 +258,18 @@ class ContextMenuTest {
     @Test
     fun `contextMenuArea disables or removes copy action for SelectionContainer with empty selection`() =
         runContextMenuTest {
-            val localization =
-                object : PlatformLocalization {
-                    override val copy = "copy"
-                    override val cut = "cut"
-                    override val paste = "paste"
-                    override val selectAll = "selectAll"
-                }
+            val localization = object : PlatformLocalization {
+                override val copy = "copy"
+                override val cut = "cut"
+                override val paste = "paste"
+                override val selectAll = "selectAll"
+            }
 
             var textContextMenu by mutableStateOf(TextContextMenu.Default)
             setContent {
                 CompositionLocalProvider(
                     LocalLocalization provides localization,
-                    LocalTextContextMenu provides textContextMenu,
+                    LocalTextContextMenu provides textContextMenu
                 ) {
                     SelectionContainer {
                         BasicText("Hello, row 1")
@@ -277,7 +289,7 @@ class ContextMenuTest {
             // Close the menu
             onNode(ContextMenuMatcher).assertExists()
             onNodeWithTag("box").performMouseInput { click(Offset.Zero) }
-            onNode(ContextMenuMatcher).assertDoesNotExist() // Verify it has been closed
+            onNode(ContextMenuMatcher).assertDoesNotExist()  // Verify it has been closed
 
             // Check hiding variant
             textContextMenu = TextContextMenu.HideDisabledMenuItems
@@ -286,39 +298,76 @@ class ContextMenuTest {
             onNodeWithText(localization.copy).assertDoesNotExist()
         }
 
+    // https://youtrack.jetbrains.com/issue/CMP-10785
+    @Test
+    fun `contextMenuArea has select all action for SelectionContainer`() =
+        runContextMenuTest {
+            val localization = object : PlatformLocalization {
+                override val copy = "copy"
+                override val cut = "cut"
+                override val paste = "paste"
+                override val selectAll = "selectAll"
+            }
+
+            val selectionState = SelectionState()
+            setContent {
+                CompositionLocalProvider(LocalLocalization provides localization) {
+                    SelectionContainer(state = selectionState) {
+                        BasicText("Hello, row 1")
+                        Box(Modifier.testTag("box").size(16.dp))
+                        BasicText("Hello, row 2")
+                    }
+                }
+            }
+
+            // Nothing is selected: "Select All" is enabled, "Copy" is not
+            onNodeWithTag("box").performMouseInput { rightClick() }
+            onNodeWithText(localization.copy).assertIsNotEnabled()
+            onNodeWithText(localization.selectAll).assertIsEnabled().performClick()
+            onNode(ContextMenuMatcher).assertDoesNotExist()
+            assertContentEquals(selectionState.getSelectableTexts(), selectionState.selectedTexts)
+
+            // Everything is selected: "Select All" is disabled, "Copy" is enabled
+            onNodeWithTag("box").performMouseInput { rightClick() }
+            onNodeWithText(localization.copy).assertIsEnabled()
+            onNodeWithText(localization.selectAll).assertIsNotEnabled()
+        }
+
     // https://youtrack.jetbrains.com/issue/CMP-9342
     @Test
-    fun `empty text context menu is not shown`() = runContextMenuTest {
-        val emptyTextContextMenu =
-            object : TextContextMenu {
+    fun `empty text context menu is not shown`() =
+        runContextMenuTest {
+            val emptyTextContextMenu = object : TextContextMenu {
                 @Composable
                 override fun Area(
                     textManager: TextContextMenu.TextManager,
                     state: ContextMenuState,
-                    content: @Composable (() -> Unit),
+                    content: @Composable (() -> Unit)
                 ) {
                     TextContextMenuArea(
                         textManager = textManager,
                         items = { emptyList() },
                         state = state,
-                        content = content,
+                        content = content
                     )
                 }
             }
 
-        setContent {
-            CompositionLocalProvider(LocalTextContextMenu provides emptyTextContextMenu) {
-                SelectionContainer {
-                    BasicText("Hello, row 1")
-                    Box(Modifier.testTag("box").size(16.dp))
-                    BasicText("Hello, row 2")
+            setContent {
+                CompositionLocalProvider(
+                    LocalTextContextMenu provides emptyTextContextMenu
+                ) {
+                    SelectionContainer {
+                        BasicText("Hello, row 1")
+                        Box(Modifier.testTag("box").size(16.dp))
+                        BasicText("Hello, row 2")
+                    }
                 }
             }
-        }
 
-        onNodeWithTag("box").performMouseInput { rightClick() }
-        onNode(ContextMenuMatcher).assertDoesNotExist()
-    }
+            onNodeWithTag("box").performMouseInput { rightClick() }
+            onNode(ContextMenuMatcher).assertDoesNotExist()
+        }
 
     // https://youtrack.jetbrains.com/issue/CMP-10043
     @Test
@@ -334,12 +383,16 @@ class ContextMenuTest {
                     )
                 },
                 state = state,
-                content = { Box(Modifier.fillMaxSize().testTag("content")) },
+                content = {
+                    Box(Modifier.fillMaxSize().testTag("content"))
+                }
             )
         }
 
         fun showContextMenu() {
-            onNodeWithTag("content").performMouseInput { click(button = MouseButton.Secondary) }
+            onNodeWithTag("content").performMouseInput {
+                click(button = MouseButton.Secondary)
+            }
         }
 
         showContextMenu()
@@ -369,11 +422,13 @@ class ContextMenuTest {
     }
 
     @Suppress("DEPRECATION")
-    private fun runContextMenuTest(block: ComposeUiTest.() -> Unit) =
-        androidx.compose.ui.test.runComposeUiTest {
-            DesktopPlatform.withOverriddenCurrent(DesktopPlatform.Unknown) { block() }
+    private fun runContextMenuTest(block: ComposeUiTest.() -> Unit) = androidx.compose.ui.test.runComposeUiTest {
+        DesktopPlatform.withOverriddenCurrent(DesktopPlatform.Unknown) {
+            block()
         }
+    }
 }
 
-private val ContextMenuMatcher =
-    SemanticsMatcher("Context menu") { SemanticsProperties.IsPopup in it.config }
+private val ContextMenuMatcher = SemanticsMatcher("Context menu") {
+    SemanticsProperties.IsPopup in it.config
+}

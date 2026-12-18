@@ -17,17 +17,15 @@
 package androidx.compose.runtime.snapshots
 
 import androidx.collection.MutableObjectIntMap
+import androidx.collection.MutableObjectList
 import androidx.collection.MutableScatterMap
 import androidx.collection.MutableScatterSet
+import androidx.collection.mutableObjectListOf
 import androidx.compose.runtime.ComputedState
 import androidx.compose.runtime.DerivedState
 import androidx.compose.runtime.TestOnly
-import androidx.compose.runtime.collection.MutableVector
 import androidx.compose.runtime.collection.ScopeMap
 import androidx.compose.runtime.collection.fastForEach
-import androidx.compose.runtime.collection.mutableVectorOf
-import androidx.compose.runtime.composeRuntimeError
-import androidx.compose.runtime.internal.AtomicReference
 import androidx.compose.runtime.internal.currentThreadId
 import androidx.compose.runtime.internal.currentThreadName
 import androidx.compose.runtime.platform.makeSynchronizedObject
@@ -45,11 +43,11 @@ import kotlin.contracts.contract
  */
 @Suppress("NotCloseable") // we can't implement AutoCloseable from commonMain
 public class SnapshotStateObserver(private val onChangedExecutor: (callback: () -> Unit) -> Unit) {
-    private val pendingChanges = AtomicReference<Any?>(null)
+    private val pendingChanges = SnapshotChangeQueue()
     private var sendingNotifications = false
 
     private val applyObserver: (Set<Any>, Snapshot) -> Unit = { applied, _ ->
-        addChanges(applied)
+        pendingChanges.add(applied)
         if (drainChanges()) sendNotifications()
     }
 
@@ -69,7 +67,7 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
         // Remove all pending changes and return true if any of the objects are observed
         var hasValues = false
         while (true) {
-            val notifications = removeChanges() ?: return hasValues
+            val notifications = pendingChanges.remove() ?: return hasValues
             forEachScopeMap { scopeMap ->
                 hasValues = scopeMap.recordInvalidation(notifications) || hasValues
             }
@@ -103,64 +101,6 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
         }
     }
 
-    /**
-     * Add changes to the changes queue. This uses an atomic reference as a queue to minimize the
-     * number of allocations required in the normal case. If, for example, only one set is added to
-     * the queue, the set itself is the atomic reference. If the queue is empty the reference is
-     * null. Only if there are more than one set added to the queue is an allocation required, then
-     * the atomic reference is a list containing all the sets in the queue. Given the size of the
-     * queue, the type of object referenced is, 0 -> null 1 -> Set<Any?> 2 or more ->
-     * List<Set<Any?>>
-     */
-    private fun addChanges(set: Set<Any>) {
-        while (true) {
-            val old = pendingChanges.get()
-            val new =
-                when (old) {
-                    null -> set
-                    is Set<*> -> listOf(old, set)
-                    is List<*> -> old + listOf(set)
-                    else -> report()
-                }
-            if (pendingChanges.compareAndSet(old, new)) break
-        }
-    }
-
-    /**
-     * Remove a set of changes from the change queue. See [addChanges] for a description of how this
-     * queue works.
-     */
-    @Suppress("UNCHECKED_CAST")
-    private fun removeChanges(): Set<Any>? {
-        while (true) {
-            val old = pendingChanges.get()
-            val result: Set<Any>?
-            val new: Any?
-            when (old) {
-                null -> return null // The queue is empty
-                is Set<*> -> {
-                    result = old as Set<Any>?
-                    new = null
-                }
-                is List<*> -> {
-                    result = old[0] as Set<Any>?
-                    new =
-                        when {
-                            old.size == 2 -> old[1]
-                            old.size > 2 -> old.subList(1, old.size)
-                            else -> null
-                        }
-                }
-                else -> report()
-            }
-            if (pendingChanges.compareAndSet(old, new)) {
-                return result
-            }
-        }
-    }
-
-    private fun report(): Nothing = composeRuntimeError("Unexpected notification")
-
     /** The observer used by this [SnapshotStateObserver] during [observeReads]. */
     private val readObserver: (Any) -> Unit = { state ->
         if (!isPaused) {
@@ -173,7 +113,7 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
      * [ObservedScopeMap] associated with its [ObservedScopeMap.onChanged] callback in this list.
      * The list only grows.
      */
-    private val observedScopeMaps = mutableVectorOf<ObservedScopeMap>()
+    private val observedScopeMaps = mutableObjectListOf<ObservedScopeMap>()
     private val observedScopeMapsLock = makeSynchronizedObject()
 
     /**
@@ -384,6 +324,12 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
          */
         private var currentToken: Int = -1
 
+        /**
+         * Counter for the first time reads during [observeReads]. Used to skip
+         * [clearObsoleteStateReads] when no new states are present.
+         */
+        private var currentFirstReadCount = 0
+
         /** Values that have been read during the scope's [SnapshotStateObserver.observeReads]. */
         private var _valueToScopes: ScopeMap<Any, Any>? = null
         private val valueToScopes
@@ -400,14 +346,15 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
 
         /** Scopes that were invalidated during previous apply step. */
         private var _invalidated: MutableScatterSet<Any>? = null
-        private val invalidated =
-            _invalidated ?: MutableScatterSet<Any>().also { _invalidated = it }
+        private val invalidated
+            get() = _invalidated ?: MutableScatterSet<Any>().also { _invalidated = it }
 
         /** Reusable vector for re-recording states inside [recordInvalidation] */
-        private var _statesToReread: MutableVector<IndirectState<*>>? = null
+        private var _statesToReread: MutableObjectList<IndirectState<*>>? = null
         private val statesToReread
             get() =
-                _statesToReread ?: mutableVectorOf<IndirectState<*>>().also { _statesToReread = it }
+                _statesToReread
+                    ?: mutableObjectListOf<IndirectState<*>>().also { _statesToReread = it }
 
         // derived state handling
 
@@ -460,17 +407,19 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
 
         /** Invalidation index from state objects to derived states reading them. */
         private var _dependencyToIndirectStates: ScopeMap<Any, IndirectState<*>>? = null
-        private val dependencyToIndirectStates =
-            _dependencyToIndirectStates
-                ?: ScopeMap<Any, IndirectState<*>>().also { _dependencyToIndirectStates = it }
+        private val dependencyToIndirectStates
+            get() =
+                _dependencyToIndirectStates
+                    ?: ScopeMap<Any, IndirectState<*>>().also { _dependencyToIndirectStates = it }
 
         /** Last derived state value recorded during read. */
         private var _recordedIndirectStateValues: MutableScatterMap<IndirectState<*>, Any?>? = null
-        private val recordedIndirectStateValues =
-            _recordedIndirectStateValues
-                ?: MutableScatterMap<IndirectState<*>, Any?>().also {
-                    _recordedIndirectStateValues = it
-                }
+        private val recordedIndirectStateValues
+            get() =
+                _recordedIndirectStateValues
+                    ?: MutableScatterMap<IndirectState<*>, Any?>().also {
+                        _recordedIndirectStateValues = it
+                    }
 
         fun recordRead(value: Any) {
             val scope = currentScope!!
@@ -506,7 +455,12 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
             }
 
             val previousToken = recordedValues.put(value, currentToken, -1)
-            if (value is DerivedState<*> && previousToken != currentToken) {
+            val isFirstReadInScope = previousToken != currentToken
+            if (isFirstReadInScope) {
+                currentFirstReadCount++
+            }
+
+            if (value is DerivedState<*> && isFirstReadInScope) {
                 val record = value.currentRecord
                 // re-read the value before removing dependencies, in case the new value wasn't read
                 recordedIndirectStateValues[value] = record.currentValue
@@ -524,8 +478,8 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
                 // The calculation of the computed state immediately follows this read, and we're
                 // not already inside another computed state read. Record subsequent reads as
                 // dependencies of this state, including when it was already read in this scope.
-                if (previousToken != currentToken) {
-                    dependencyToIndirectStates.removeScope(value)
+                if (isFirstReadInScope) {
+                    _dependencyToIndirectStates?.removeScope(value)
                 }
                 this.currentComputedState = value
             }
@@ -565,22 +519,35 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
             val previousScope = currentScope
             val previousReads = currentScopeReads
             val previousToken = currentToken
+            val previousFirstReadCount = currentFirstReadCount
 
             currentScope = scope
-            currentScopeReads = scopeToValues[scope]
+            currentScopeReads = _scopeToValues?.get(scope)
             if (currentToken == -1) {
                 currentToken = currentSnapshot().snapshotId.hashCode()
             }
+            currentFirstReadCount = 0
 
             observeIndirectStateRecalculations(derivedStateObserver) {
                 Snapshot.observeInternal(readObserver, null, block)
             }
 
-            clearObsoleteStateReads(currentScope!!)
+            val scopeReads = currentScopeReads
+            if (scopeReads != null && currentFirstReadCount != scopeReads.size) {
+                clearObsoleteStateReads(currentScope!!)
+            }
 
             currentScope = previousScope
-            currentScopeReads = previousReads
+            // Restore currentScopeReads in case nested observation of the same scope already
+            // allocated them.
+            currentScopeReads =
+                if (previousReads == null && previousScope != null) {
+                    _scopeToValues?.get(previousScope)
+                } else {
+                    previousReads
+                }
             currentToken = previousToken
+            currentFirstReadCount = previousFirstReadCount
         }
 
         private fun clearObsoleteStateReads(scope: Any) {
@@ -596,13 +563,13 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
 
         /** Clear observations for [scope]. */
         fun clearScopeObservations(scope: Any) {
-            val recordedValues = scopeToValues.remove(scope) ?: return
+            val recordedValues = _scopeToValues?.remove(scope) ?: return
             recordedValues.forEach { value, _ -> removeObservation(scope, value) }
         }
 
         /** Remove observations in scopes matching [predicate]. */
         fun removeScopeIf(predicate: (scope: Any) -> Boolean) {
-            scopeToValues.removeIf { scope, valueSet ->
+            _scopeToValues?.removeIf { scope, valueSet ->
                 predicate(scope).also { willRemove ->
                     if (willRemove) {
                         valueSet.forEach { value, _ -> removeObservation(scope, value) }
@@ -611,22 +578,23 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
             }
         }
 
-        fun hasScopeObservations(): Boolean = scopeToValues.isNotEmpty()
+        fun hasScopeObservations(): Boolean = _scopeToValues?.isNotEmpty() == true
 
         private fun removeObservation(scope: Any, value: Any) {
+            val valueToScopes = _valueToScopes ?: return
             valueToScopes.remove(value, scope)
             if (value is IndirectState<*> && value !in valueToScopes) {
-                dependencyToIndirectStates.removeScope(value)
-                recordedIndirectStateValues.remove(value)
+                _dependencyToIndirectStates?.removeScope(value)
+                _recordedIndirectStateValues?.remove(value)
             }
         }
 
         /** Clear all observations. */
         fun clear() {
-            valueToScopes.clear()
-            scopeToValues.clear()
-            dependencyToIndirectStates.clear()
-            recordedIndirectStateValues.clear()
+            _valueToScopes?.clear()
+            _scopeToValues?.clear()
+            _dependencyToIndirectStates?.clear()
+            _recordedIndirectStateValues?.clear()
         }
 
         /**
@@ -635,25 +603,36 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
          * @return whether any scopes observe changed values
          */
         fun recordInvalidation(changes: Set<Any>): Boolean {
+            val valueToScopes = _valueToScopes
+            if (
+                valueToScopes == null ||
+                    valueToScopes.size == 0 ||
+                    _scopeToValues?.isEmpty() != false
+            ) {
+                return false
+            }
+
             var hasValues = false
 
-            val dependencyToIndirectStates = dependencyToIndirectStates
-            val recordedIndirectStateValues = recordedIndirectStateValues
-            val valueToScopes = valueToScopes
-            val invalidated = invalidated
+            val dependencyToIndirectStates = _dependencyToIndirectStates
+            val recordedIndirectStateValues = _recordedIndirectStateValues
 
             changes.fastForEach { value ->
                 if (value is StateObjectImpl && !value.isReadIn(ReaderKind.SnapshotStateObserver)) {
                     return@fastForEach
                 }
 
-                if (!readingIndirectStates && value in dependencyToIndirectStates) {
+                if (
+                    !readingIndirectStates &&
+                        dependencyToIndirectStates != null &&
+                        value in dependencyToIndirectStates
+                ) {
                     readingIndirectStates = true
                     try {
                         // Find indirect state that is invalidated by this change
                         dependencyToIndirectStates.forEachScopeOf(value) { indirectState ->
                             indirectState as IndirectState<Any?>
-                            val previousValue = recordedIndirectStateValues[indirectState]
+                            val previousValue = recordedIndirectStateValues?.get(indirectState)
 
                             // Invalidate only if currentValue is different than observed on read
                             if (indirectState.isInvalidFor(previousValue)) {
@@ -677,9 +656,12 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
                 }
             }
 
-            if (!readingIndirectStates && statesToReread.isNotEmpty()) {
-                statesToReread.forEach { rereadIndirectState(it) }
-                statesToReread.clear()
+            if (!readingIndirectStates) {
+                val statesToReread = _statesToReread
+                if (statesToReread != null && statesToReread.isNotEmpty()) {
+                    statesToReread.forEach { rereadIndirectState(it) }
+                    statesToReread.clear()
+                }
             }
 
             return hasValues
@@ -714,9 +696,11 @@ public class SnapshotStateObserver(private val onChangedExecutor: (callback: () 
 
         /** Call [onChanged] for previously invalidated scopes. */
         fun notifyInvalidatedScopes() {
-            val invalidated = invalidated
-            invalidated.forEach(onChanged)
-            invalidated.clear()
+            val invalidated = _invalidated ?: return
+            if (invalidated.isNotEmpty()) {
+                invalidated.forEach(onChanged)
+                invalidated.clear()
+            }
         }
     }
 }

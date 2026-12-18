@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
-package androidx.compose.foundation.border
+package androidx.compose.foundation
 
-internal actual fun shouldUseGraphicsLayerForGenericBorder(): Boolean = false
+// TODO(https://youtrack.jetbrains.com/issue/CMP-11187) Verify the generic border drawing path on Skiko.
+internal actual fun shouldUseGraphicsLayerForGenericBorder(): Boolean =
+    ComposeFoundationFlags.isBorderUsesGraphicsLayerForGenericShapesEnabled

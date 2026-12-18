@@ -115,7 +115,6 @@ import androidx.compose.material3.internal.getString
 import androidx.compose.material3.internal.systemBarsForVisualComponents
 import androidx.compose.material3.internal.textFieldBackground
 import androidx.compose.material3.tokens.AppBarTokens
-import androidx.compose.material3.tokens.ColorSchemeKeyTokens
 import androidx.compose.material3.tokens.ElevationTokens
 import androidx.compose.material3.tokens.FilledTextFieldTokens
 import androidx.compose.material3.tokens.MotionSchemeKeyTokens
@@ -272,7 +271,6 @@ public fun SearchBar(
         modifier = modifier,
         shape = shape,
         containerColor = colors.containerColor,
-        contentColor = contentColorFor(colors.containerColor),
         tonalElevation = tonalElevation,
         shadowElevation = shadowElevation,
     )
@@ -286,7 +284,6 @@ private fun SearchBarImpl(
     modifier: Modifier,
     shape: Shape,
     containerColor: Color,
-    contentColor: Color,
     tonalElevation: Dp,
     shadowElevation: Dp,
 ) {
@@ -295,7 +292,7 @@ private fun SearchBarImpl(
             modifier = modifier.onGloballyPositioned { state.collapsedCoords = it },
             shape = shape,
             color = containerColor,
-            contentColor = contentColor,
+            contentColor = contentColorFor(containerColor),
             tonalElevation = tonalElevation,
             shadowElevation = shadowElevation,
             content = inputField,
@@ -559,7 +556,6 @@ private fun AppBarWithSearchImpl(
                             .align(Alignment.Center),
                     shape = shape,
                     containerColor = searchBarContainerColor,
-                    contentColor = contentColorFor(searchBarContainerColor),
                     tonalElevation = if (isContainerTransparent) tonalElevation else 0.dp,
                     shadowElevation = if (isContainerTransparent) shadowElevation else 0.dp,
                 )
@@ -647,7 +643,6 @@ public fun ExpandedFullScreenContainedSearchBar(
             modifier = modifier,
             collapsedShape = collapsedShape,
             containerColor = colors.containerColor,
-            contentColor = contentColorFor(colors.containerColor),
             tonalElevation = tonalElevation,
             shadowElevation = shadowElevation,
             windowInsets = windowInsets(),
@@ -716,7 +711,6 @@ public fun ExpandedFullScreenSearchBar(
             modifier = modifier,
             collapsedShape = collapsedShape,
             containerColor = colors.containerColor,
-            contentColor = contentColorFor(colors.containerColor),
             tonalElevation = tonalElevation,
             shadowElevation = shadowElevation,
             windowInsets = windowInsets(),
@@ -1777,8 +1771,7 @@ public object SearchBarDefaults {
      * Default container color for an [ExpandedFullScreenContainedSearchBar] in the expanded state.
      */
     public val fullScreenContainedSearchBarColor: Color
-        @Composable
-        get() = ColorSchemeKeyTokens.SurfaceContainerLow.value // TODO: replace with token.
+        @Composable get() = SearchViewTokens.ContainedBackgroundColor.value
 
     /** Default shape for a [DockedSearchBar]. */
     public val dockedShape: Shape
@@ -1789,7 +1782,7 @@ public object SearchBarDefaults {
         get() = RoundedCornerShape(corner = CornerSize(12.dp)) // TODO: replace with token.
 
     /** Default gap size for a drop-down attached to a [DockedSearchBar]. */
-    public val dockedDropdownGapSize: Dp = 2.dp // TODO: replace with token.
+    public val dockedDropdownGapSize: Dp = SearchViewTokens.ContainedDockedBarResultsGap
 
     /** Default scrim color for a drop-down attached to a [DockedSearchBar]. */
     public val dockedDropdownScrimColor: Color
@@ -1947,8 +1940,7 @@ public object SearchBarDefaults {
     @Composable
     public fun appBarWithSearchColors(
         searchBarColors: SearchBarColors = colors(),
-        // TODO Load the color tokens from the component tokens file
-        scrolledSearchBarContainerColor: Color = ColorSchemeKeyTokens.SurfaceContainerHighest.value,
+        scrolledSearchBarContainerColor: Color = AppBarTokens.SearchOnScrollContainerColor.value,
         appBarContainerColor: Color = AppBarTokens.ContainerColor.value,
         scrolledAppBarContainerColor: Color = AppBarTokens.OnScrollContainerColor.value,
         appBarNavigationIconColor: Color = AppBarTokens.LeadingIconColor.value,
@@ -3139,15 +3131,14 @@ internal fun SearchBarImpl(
 ) {
     val density = LocalDensity.current
 
-    val defaultInputFieldShape = SearchBarDefaults.inputFieldShape
     val defaultFullScreenShape = SearchBarDefaults.fullScreenShape
     val useFullScreenShape by remember {
         derivedStateOf(structuralEqualityPolicy()) { animationProgress.value == 1f }
     }
     val animatedShape =
-        remember(useFullScreenShape, shape) {
+        remember(useFullScreenShape, shape, defaultFullScreenShape) {
             when {
-                shape == defaultInputFieldShape ->
+                shape == CircleShape && defaultFullScreenShape == RectangleShape ->
                     // The shape can only be animated if it's the default spec value
                     GenericShape { size, _ ->
                         val radius =
@@ -3520,7 +3511,6 @@ private fun FullScreenSearchBarLayout(
     modifier: Modifier,
     collapsedShape: Shape,
     containerColor: Color,
-    contentColor: Color,
     tonalElevation: Dp,
     shadowElevation: Dp,
     windowInsets: WindowInsets,
@@ -3600,7 +3590,7 @@ private fun FullScreenSearchBarLayout(
                 modifier = Modifier.layoutId(LayoutIdSurface),
                 shape = animatedShape,
                 color = containerColor,
-                contentColor = contentColor,
+                contentColor = contentColorFor(containerColor),
                 tonalElevation = tonalElevation,
                 shadowElevation = shadowElevation,
                 content = {},

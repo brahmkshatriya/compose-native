@@ -44,25 +44,29 @@ import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlinx.cinterop.ExperimentalForeignApi
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.skiko.OS
 import org.jetbrains.skiko.OSVersion
 import org.jetbrains.skiko.available
 import platform.UIKit.UINavigationController
 import platform.UIKit.UIViewController
 
-@OptIn(ExperimentalForeignApi::class)
-internal abstract class UIKitNavigationSwipeBackTest(
-    private val runUIKitInstrumentedTest: (UIKitInstrumentedTest.() -> Unit) -> Unit
-) {
+internal class UIKitNavigationSwipeBackTest {
+    /**
+     * A fast flick-like drag starting at the screen center is sometimes not recognized on iOS 26+.
+     */
+    private val CenterSwipeDuration = 150.milliseconds
+
     @Test
     fun testSwipeRightOnPagerDoesNotPopController() = runUIKitInstrumentedTest {
         val initialPage = 0
         val currentPage = mutableIntStateOf(initialPage)
 
-        setNavigationControllerContent { TestContent(currentPage = currentPage) }
+        setNavigationControllerContent {
+            TestHorizontalPager(currentPage = currentPage)
+        }
 
-        findNodeWithTag("pager").swipeRight().up()
+        findNodeWithTag("pager").swipeRight()
 
         waitForIdle()
 
@@ -76,9 +80,11 @@ internal abstract class UIKitNavigationSwipeBackTest(
         val initialPage = 0
         val currentPage = mutableIntStateOf(initialPage)
 
-        setNavigationControllerContent { TestContent(currentPage = currentPage) }
+        setNavigationControllerContent {
+            TestHorizontalPager(currentPage = currentPage)
+        }
 
-        findNodeWithTag("pager").swipeLeft().up()
+        findNodeWithTag("pager").swipeLeft()
 
         waitForIdle()
 
@@ -91,9 +97,11 @@ internal abstract class UIKitNavigationSwipeBackTest(
         val initialPage = 1
         val currentPage = mutableIntStateOf(initialPage)
 
-        setNavigationControllerContent { TestContent(currentPage = currentPage) }
+        setNavigationControllerContent {
+            TestHorizontalPager(currentPage = currentPage)
+        }
 
-        findNodeWithTag("outsideBox").swipeLeft().up()
+        findNodeWithTag("outsideBox").swipeLeft()
 
         assertEquals(initialPage, currentPage.value)
         assertEquals(2, navigationController.viewControllers.size)
@@ -102,102 +110,93 @@ internal abstract class UIKitNavigationSwipeBackTest(
     @Test
     fun testSwipeRightFromEdgePopsController() = runUIKitInstrumentedTest {
         val viewControllerHostingCompose = setNavigationControllerContent {
-            TestContent(currentPage = mutableIntStateOf(1))
+            TestHorizontalPager(currentPage = mutableIntStateOf(1))
         }
 
-        swipeFromLeftEdge().up()
+        swipeFromLeftEdge()
 
         waitForPopped(viewControllerHostingCompose)
     }
 
     @Test
-    fun testSwipeRightFromCenterOutsidePagerDoesNotPopController() =
-        runUIKitInstrumentedTest(
-            ignoreIf = available(OS.Ios to OSVersion(major = 26)),
-            ignoreNotes = "Full-width swipe gesture is not recognized on iOS < 26",
-        ) {
-            val initialPage = 1
-            val currentPage = mutableIntStateOf(initialPage)
+    fun testSwipeRightFromCenterOutsidePagerDoesNotPopController() = runUIKitInstrumentedTest(
+        ignoreIf = available(OS.Ios to OSVersion(major = 26)),
+        ignoreNotes = "Full-width swipe gesture is not recognized on iOS < 26"
+    ){
+        val initialPage = 1
+        val currentPage = mutableIntStateOf(initialPage)
 
-            setNavigationControllerContent { TestContent(currentPage = currentPage) }
-
-            findNodeWithTag("outsideBox")
-                .swipe(
-                    fromPosition = { center() },
-                    toPosition = { rightCenter().offsetBy(dx = (-16).dp) },
-                )
-                .up()
-
-            waitForIdle()
-
-            assertNotNull(findNodeWithTagOrNull("pager"))
-            assertNotNull(findNodeWithTagOrNull("outsideBox"))
-            assertEquals(2, navigationController.viewControllers.size)
+        setNavigationControllerContent {
+            TestHorizontalPager(currentPage = currentPage)
         }
+
+        findNodeWithTag("outsideBox").swipe(
+            fromPosition = { center() },
+            toPosition = { rightCenter().offsetBy(dx = (-16).dp) },
+            duration = CenterSwipeDuration,
+        )
+
+        waitForIdle()
+
+        assertNotNull(findNodeWithTagOrNull("pager"))
+        assertNotNull(findNodeWithTagOrNull("outsideBox"))
+        assertEquals(2, navigationController.viewControllers.size)
+    }
 
     @Test
-    fun testSwipeRightOutsidePagerPopsControllerOnIos26() =
-        runUIKitInstrumentedTest(
-            ignoreIf = !available(OS.Ios to OSVersion(major = 26)),
-            ignoreNotes = "Full-width swipe gesture is not recognized on iOS < 26",
-        ) {
-            val initialPage = 1
-            val currentPage = mutableIntStateOf(initialPage)
+    fun testSwipeRightOutsidePagerPopsControllerOnIos26() = runUIKitInstrumentedTest(
+        ignoreIf = !available(OS.Ios to OSVersion(major = 26)),
+        ignoreNotes = "Full-width swipe gesture is not recognized on iOS < 26"
+    ) {
+        val initialPage = 1
+        val currentPage = mutableIntStateOf(initialPage)
 
-            val viewControllerHostingCompose = setNavigationControllerContent {
-                TestContent(currentPage = currentPage)
-            }
-
-            findNodeWithTag("outsideBox").swipeRight().up()
-
-            waitForPopped(viewControllerHostingCompose)
+        val viewControllerHostingCompose = setNavigationControllerContent {
+            TestHorizontalPager(currentPage = currentPage)
         }
+
+        findNodeWithTag("outsideBox").swipeRight()
+
+        waitForPopped(viewControllerHostingCompose)
+    }
 
     @Test
-    fun testSwipeRightFromEdgeOutsidePagerPopsControllerOnIos26() =
-        runUIKitInstrumentedTest(
-            ignoreIf = !available(OS.Ios to OSVersion(major = 26)),
-            ignoreNotes = "Full-width swipe gesture is not recognized on iOS < 26",
-        ) {
-            val initialPage = 1
-            val currentPage = mutableIntStateOf(initialPage)
+    fun testSwipeRightFromEdgeOutsidePagerPopsControllerOnIos26() = runUIKitInstrumentedTest(
+        ignoreIf = !available(OS.Ios to OSVersion(major = 26)),
+        ignoreNotes = "Full-width swipe gesture is not recognized on iOS < 26"
+    ) {
+        val initialPage = 1
+        val currentPage = mutableIntStateOf(initialPage)
 
-            val viewControllerHostingCompose = setNavigationControllerContent {
-                TestContent(currentPage = currentPage)
-            }
-
-            swipeFromLeftEdge().up()
-
-            waitForPopped(viewControllerHostingCompose)
+        val viewControllerHostingCompose = setNavigationControllerContent {
+            TestHorizontalPager(currentPage = currentPage)
         }
+
+        swipeFromLeftEdge()
+
+        waitForPopped(viewControllerHostingCompose)
+    }
 
     @Test
-    fun testSwipeRightFromCenterOutsidePagerPopsControllerOnIos26() =
-        runUIKitInstrumentedTest(
-            ignoreIf = !available(OS.Ios to OSVersion(major = 26)),
-            ignoreNotes = "Full-width swipe gesture is not recognized on iOS < 26",
-        ) {
-            val initialPage = 1
-            val currentPage = mutableIntStateOf(initialPage)
+    fun testSwipeRightFromCenterOutsidePagerPopsControllerOnIos26() = runUIKitInstrumentedTest(
+        ignoreIf = !available(OS.Ios to OSVersion(major = 26)),
+        ignoreNotes = "Full-width swipe gesture is not recognized on iOS < 26",
+    ) {
+        val initialPage = 1
+        val currentPage = mutableIntStateOf(initialPage)
 
-            val viewControllerHostingCompose = setNavigationControllerContent {
-                TestContent(currentPage = currentPage)
-            }
-
-            findNodeWithTag("outsideBox")
-                .swipe(
-                    fromPosition = { center() },
-                    toPosition = { rightCenter().offsetBy(dx = (-16).dp) },
-                )
-                .up()
-
-            waitForPopped(viewControllerHostingCompose)
+        val viewControllerHostingCompose = setNavigationControllerContent {
+            TestHorizontalPager(currentPage = currentPage)
         }
 
-    private val UIKitInstrumentedTest.navigationController: UINavigationController
-        get() {
-            return assertNotNull(appDelegate.window?.rootViewController as? UINavigationController)
-        }
+        findNodeWithTag("outsideBox").swipeRight()
+
+        waitForPopped(viewControllerHostingCompose)
+    }
+
+    private val UIKitInstrumentedTest.navigationController: UINavigationController get() {
+        return assertNotNull(appDelegate.window?.rootViewController as? UINavigationController)
+    }
 
     private fun UIKitInstrumentedTest.setNavigationControllerContent(
         content: @Composable () -> Unit = {}
@@ -206,60 +205,70 @@ internal abstract class UIKitNavigationSwipeBackTest(
 
         setupWindow {
             UINavigationController().also {
-                it.setViewControllers(
-                    listOf(UIViewController(), viewControllerHostingCompose),
-                    false,
-                )
+                it.setViewControllers(listOf(UIViewController(), viewControllerHostingCompose), false)
             }
         }
 
-        waitUntil { viewControllerHostingCompose.view.window != null }
+        waitUntil {
+            viewControllerHostingCompose.view.window != null
+        }
 
         return viewControllerHostingCompose
     }
 
-    private fun UIKitInstrumentedTest.waitForPopped(viewController: UIViewController) {
+    private fun UIKitInstrumentedTest.waitForPopped(
+        viewController: UIViewController
+    ) {
         waitUntil("Waiting for view controller to be popped and detached") {
-            navigationController.viewControllers.size == 1 && viewController.view.window == null
+            navigationController.viewControllers.size == 1 &&
+                viewController.view.window == null
         }
     }
 
     private fun runUIKitInstrumentedTest(
         ignoreIf: Boolean,
         ignoreNotes: String,
-        testBlock: UIKitInstrumentedTest.() -> Unit,
-    ) =
-        if (ignoreIf) {
-            println("Debug: Ignored test: $ignoreNotes")
-        } else {
-            runUIKitInstrumentedTest(testBlock)
-        }
-}
-
-@Composable
-private fun TestContent(currentPage: MutableIntState) {
-    val pagerColors = listOf(Color.Red, Color.Green, Color.Blue)
-    val pagerState = rememberPagerState(initialPage = currentPage.value) { 3 }
-
-    LaunchedEffect(pagerState.currentPage) { currentPage.value = pagerState.currentPage }
-
-    Column(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxWidth().weight(1f).testTag("pager"),
-        ) { page ->
-            Box(modifier = Modifier.fillMaxSize().background(pagerColors[page]))
-        }
-        Box(modifier = Modifier.fillMaxWidth().height(150.dp).testTag("outsideBox"))
+        testBlock: UIKitInstrumentedTest.() -> Unit
+    ) = if (ignoreIf) {
+        println("Debug: Ignored test: $ignoreNotes")
+    } else {
+        runUIKitInstrumentedTest(testBlock)
     }
 }
 
-internal class UIKitNavigationSwipeBackInHostingViewTest :
-    UIKitNavigationSwipeBackTest(
-        runUIKitInstrumentedTest = { runUIKitInstrumentedTest(useHostingView = true, it) }
-    )
+@Composable
+private fun TestHorizontalPager(
+    currentPage: MutableIntState
+) {
+    val pagerColors = listOf(Color.Red, Color.Green, Color.Blue)
+    val pagerState = rememberPagerState(initialPage = currentPage.value) { 3 }
 
-internal class UIKitNavigationSwipeBackInHostingViewControllerTest :
-    UIKitNavigationSwipeBackTest(
-        runUIKitInstrumentedTest = { runUIKitInstrumentedTest(useHostingView = false, it) }
-    )
+    LaunchedEffect(pagerState.currentPage) {
+        currentPage.value = pagerState.currentPage
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .systemBarsPadding()
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag("pager")
+        ) { page ->
+            Box(modifier = Modifier
+                .fillMaxSize()
+                .background(pagerColors[page])
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(150.dp)
+                .testTag("outsideBox")
+        )
+    }
+}

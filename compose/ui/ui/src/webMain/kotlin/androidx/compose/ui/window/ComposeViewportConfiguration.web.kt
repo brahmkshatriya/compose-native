@@ -17,33 +17,80 @@
 package androidx.compose.ui.window
 
 import androidx.compose.ui.ComposeUiFlags
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.isClearFocusOnMouseDownEnabled
 import androidx.compose.ui.platform.FONT_FALLBACK_BASE_URL
 
-/** Configuration of [ComposeViewport] behavior. */
+/** Controls when a Compose viewport exposes its accessibility tree. */
+@ExperimentalComposeUiApi
+sealed interface WebAccessibilityActivation {
+
+    /** Disables both the accessibility tree and the activation button. */
+    data object Disabled : WebAccessibilityActivation
+
+    /**
+     * Builds the accessibility tree when the user activates it by clicking the activation button.
+     * This option defers the cost of building the accessibility tree until it is needed.
+     * @property activationLabel The localized button text and accessible name.
+     */
+    data class OnUserRequest(
+        val activationLabel: String = "Enable accessibility",
+    ) : WebAccessibilityActivation {
+        init {
+            require(activationLabel.isNotBlank()) { "The activation label cannot be blank." }
+        }
+    }
+
+    /**
+     * Builds the accessibility tree at startup.
+     * Use for e2e tests.
+     */
+    data object Eager : WebAccessibilityActivation
+}
+
+/**
+ * Configuration of [ComposeViewport] behavior.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
 class ComposeViewportConfiguration internal constructor() {
 
     /**
-     * Indicates whether accessibility (a11y) is enabled for the associated Compose viewport. When
-     * it's enabled, the Compose Viewport will maintain a DOM tree mirroring the Compose semantics
-     * nodes. That DOM tree is visibly hidden, but reachable by the accessibility tools. It can be
-     * disabled to avoid the overhead of maintaining the DOM tree. By default, it is set to `true`.
+     * Whether the viewport supports accessibility. Defaults to `true`.
+     * Setting this to `false` selects [WebAccessibilityActivation.Disabled]. Setting it to `true` selects
+     * [WebAccessibilityActivation.OnUserRequest] with its default label if disabled and otherwise preserves
+     * the current configuration. Use [accessibilityActivation] to configure activation explicitly.
      */
-    var isA11YEnabled: Boolean = true
+    @Deprecated("Use accessibilityActivation property")
+    var isA11YEnabled: Boolean
+        get() = accessibilityActivation != WebAccessibilityActivation.Disabled
+        set(value) {
+            if (!value) {
+                accessibilityActivation = WebAccessibilityActivation.Disabled
+            } else if (accessibilityActivation == WebAccessibilityActivation.Disabled) {
+                accessibilityActivation = WebAccessibilityActivation.OnUserRequest()
+            }
+        }
+
+    /**
+     * Configures when the viewport builds its accessibility tree.
+     * Defaults to [WebAccessibilityActivation.OnUserRequest].
+     */
+    @ExperimentalComposeUiApi
+    var accessibilityActivation: WebAccessibilityActivation = WebAccessibilityActivation.OnUserRequest()
 
     /**
      * Base URL used to download Noto fallback fonts for unresolved glyphs.
      *
-     * The URL is concatenated directly with each fallback font's relative URL. Set this to `null`
-     * to disable automatic fallback font downloads.
+     * The URL is concatenated directly with each fallback font's relative URL.
+     * Set this to `null` to disable automatic fallback font downloads.
      *
      * By default, fonts are downloaded from `fonts.gstatic.com/s/`
      */
     var fontFallbackUrl: String? = FONT_FALLBACK_BASE_URL
 
     /**
-     * Controls whether a mouse clicks on an unfocused element clears focus. It's clearing focus on
-     * mouse down by default.
+     * Controls whether a mouse clicks on an unfocused element clears focus.
+     * It's clearing focus on mouse down by default.
      */
     var isClearFocusOnMouseDownEnabled: Boolean = ComposeUiFlags.isClearFocusOnMouseDownEnabled
 
@@ -60,17 +107,16 @@ class ComposeViewportConfiguration internal constructor() {
      * ```html
      * <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
      * ```
-     *
      * Without `viewport-fit=cover`, the browser applies safe area padding automatically and all
      * `env(safe-area-inset-*)` variables return `0px`, so insets will always be zero.
      *
      * By default, this is `false` and the scene reports zero insets.
      *
-     * **Scrollable containers:** insets are re-read on `window resize` and keyboard geometry
-     * events, but not on page scroll. If the [composeScene] is inside a scrollable page, its
-     * viewport position changes as the user scrolls, so the insets may become invalid. In that case
-     * it is recommended to disable inset handling entirely (`enableBrowserWindowInsets = false`)
-     * and manage padding manually.
+     * **Scrollable containers:** insets are re-read on `window resize` and keyboard geometry events,
+     * but not on page scroll. If the [composeScene] is inside a scrollable page, its viewport position
+     * changes as the user scrolls, so the insets may become invalid. In that case
+     * it is recommended to disable inset handling entirely (`enableBrowserWindowInsets = false`) and
+     * manage padding manually.
      */
     var enableBrowserWindowInsets: Boolean = false
 }

@@ -157,9 +157,14 @@ internal fun LazyGrid(
         )
 
     val bringIntoViewSpec =
-        rememberLazyLayoutBringIntoViewSpec(reverseLayout, isVertical = isVertical) {
-            state.layoutInfoState.value.stickingItemsCombinedSize
-        }
+        rememberLazyLayoutBringIntoViewSpec(
+            reverseLayout = reverseLayout,
+            isVertical = isVertical,
+            layoutInfo = {
+                state.approachLayoutInfo
+                    ?: Snapshot.withoutReadObservation { state.layoutInfoState.value }
+            },
+        )
 
     val orientation = if (isVertical) Orientation.Vertical else Orientation.Horizontal
 
@@ -297,6 +302,7 @@ private fun rememberLazyGridMeasurePolicy(
             val resolvedSlots = slots.invoke(density = this, constraints = contentConstraints)
             val slotsPerLine = resolvedSlots.sizes.size
             spanLayoutProvider.slotsPerLine = slotsPerLine
+            itemProvider.itemScope.crossAxisCellCount = slotsPerLine
 
             val spaceBetweenLinesDp =
                 if (isVertical) {
@@ -474,6 +480,7 @@ private fun rememberLazyGridMeasurePolicy(
                     lineIndexProvider = lineIndexProvider,
                     graphicsContext = graphicsContext,
                     stickyItemsScrollBehavior = stickyItemsScrollBehavior,
+                    layoutDirection = layoutDirection,
                     layout = { width, height, placement ->
                         layout(
                             containerConstraints.constrainWidth(width + totalHorizontalPadding),

@@ -801,6 +801,8 @@ kotlin {
                 api(project(":compose:ui:ui"))
                 implementation(project(":compose:foundation:foundation"))
                 implementation(libs.skiko)
+                implementation(libs.skikoGanesh)
+                implementation(libs.skikoPlatform)
             }
         }
         findByName("linuxTest")?.dependencies { implementation(kotlin("test")) }

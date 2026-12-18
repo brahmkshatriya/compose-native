@@ -83,6 +83,7 @@ import org.jetbrains.skia.paragraph.Shadow as SkShadow
 import org.jetbrains.skia.paragraph.TextBox
 import org.jetbrains.skia.paragraph.TextIndent as SkTextIndent
 import org.jetbrains.skia.paragraph.TextStyle as SkTextStyle
+import kotlin.math.round
 
 private fun FontSmoothing.toSkFontEdging(): SkFontEdging =
     when (this) {
@@ -203,6 +204,12 @@ private sealed interface ComputedStyle {
             shadow.takeUnless { it == Shadow.None }?.let { res.addShadow(it.toSkShadow()) }
 
             letterSpacing?.let { res.letterSpacing = it }
+
+            // Skia supports only a single locale per style. The locale is used, in particular,
+            // by the system font fallback to pick locale-specific glyphs (e.g. for Han ideographs).
+            localeList?.firstOrNull()?.let {
+                res.locale = it.toLanguageTag()
+            }
 
             res.addFontFeatures(FontFeature.parseW3(fontFeatureSettings.orEmpty()))
             res.fontEdging = fontRasterizationSettings.smoothing.toSkFontEdging()
@@ -400,6 +407,9 @@ internal class ParagraphBuilder(
     /** [Bullet]s to be painted next to the paragraphs they are attached to. */
     val bullets: List<AnnotatedString.Range<Bullet>> = annotations.filterBullets()
 
+    /** Maps offsets between [text] and the text of the built Skia paragraph. */
+    val offsetMapping = PlaceholderOffsetMapping(placeholders)
+
     private fun prepareDefaultStyle() {
         initialStyle = textStyle.toSpanStyle().copyWithDefaultFontSize(drawStyle = drawStyle)
         defaultStyle =
@@ -419,7 +429,7 @@ internal class ParagraphBuilder(
         if (paragraph == null) return
         prepareDefaultStyle()
         val foregroundPaint = defaultStyle.getForegroundPaint()
-        paragraph.updateForegroundPaint(0, text.length, foregroundPaint)
+        paragraph.updateForegroundPaint(0, offsetMapping.toSkia(text.length), foregroundPaint)
     }
 
     /**
@@ -687,23 +697,27 @@ internal class ParagraphBuilder(
         val lineHeight = defaultStyle.lineHeight
         if (lineHeight != null) {
             val topRatio = defaultStyle.topRatio
+            val intrinsicHeight = round(descent - ascent + metrics.leading)
             if (topRatio in 0.0f..1.0f) {
-                val extraLeading = lineHeight - defaultStyle.fontSize
+                val extraLeading = lineHeight - intrinsicHeight
                 ascent -= extraLeading * topRatio
                 descent += extraLeading * (1.0f - topRatio)
             } else {
-                val multiplier = lineHeight / defaultStyle.fontSize
+                val multiplier = lineHeight / intrinsicHeight
                 ascent *= multiplier
                 descent *= multiplier
             }
         }
         val height = descent - ascent
+        // The text is either empty, or made only of placeholders (in which case the line ends after
+        // them); the offsets are in the paragraph's text
+        val end = offsetMapping.toSkia(text.length)
         return arrayOf(
             LineMetrics(
                 startIndex = 0,
-                endIndex = 0,
-                endExcludingWhitespaces = 0,
-                endIncludingNewline = 0,
+                endIndex = end,
+                endExcludingWhitespaces = end,
+                endIncludingNewline = end,
                 isHardBreak = true,
                 ascent = -ascent,
                 descent = descent,

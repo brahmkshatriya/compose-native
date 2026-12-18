@@ -154,6 +154,7 @@ internal class IosUiMediaScope(val windowInfo: WindowInfo) :
     }
 
     override fun keyboardWillHide(
+        currentFrame: CValue<CGRect>,
         targetFrame: CValue<CGRect>,
         duration: Double,
         animationOptions: UIViewAnimationOptions,
@@ -162,6 +163,7 @@ internal class IosUiMediaScope(val windowInfo: WindowInfo) :
     }
 
     override fun keyboardWillChangeFrame(
+        currentFrame: CValue<CGRect>,
         targetFrame: CValue<CGRect>,
         duration: Double,
         animationOptions: UIViewAnimationOptions,

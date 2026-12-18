@@ -48,12 +48,14 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.modifier.ModifierLocalMap
 import androidx.compose.ui.modifier.ModifierLocalModifierNode
 import androidx.compose.ui.modifier.modifierLocalMapOf
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.LayoutAwareModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.requireLayoutCoordinates
+import androidx.compose.ui.node.updateLayerBlock
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -1199,6 +1201,7 @@ internal operator fun <T : TransitionEffect> ExitTransition.get(key: TransitionE
 internal fun Transition<EnterExitState>.createEnterExitModifier(
     state: EnterExitModifierState,
     isEnabled: () -> Boolean = { true },
+    provideTransformState: Boolean = false,
     label: String,
 ): Modifier {
     val activeEnter = state.enter
@@ -1275,7 +1278,7 @@ internal fun Transition<EnterExitState>.createEnterExitModifier(
                 slideAnimation,
                 activeEnter,
                 activeExit,
-                activeMutableState,
+                if (provideTransformState) activeMutableState else null,
                 isEnabled,
                 graphicsLayerBlock,
             )
@@ -1335,9 +1338,13 @@ private class EnterExitTransitionTracker {
             activeState.clear()
         }
 
+        if (!isMutating) {
+            startTransformStateCatchup = false
+        } else if (!wasMutating) {
+            startTransformStateCatchup = !isSettled
+        }
         lastTarget = targetState
         wasMutating = isMutating
-        startTransformStateCatchup = isMutating && !isSettled
     }
 
     private fun trackActiveEnter(
@@ -1619,7 +1626,7 @@ private class EnterExitTransitionModifierNode(
     var slideAnimation: Transition<EnterExitState>.DeferredAnimation<IntOffset, AnimationVector2D>?,
     var enter: EnterTransition,
     var exit: ExitTransition,
-    mutableTransformState: SharedMutableTransformState,
+    mutableTransformState: SharedMutableTransformState?,
     var isEnabled: () -> Boolean,
     var graphicsLayerBlock: GraphicsLayerBlockForEnterExit,
 ) :
@@ -1627,19 +1634,24 @@ private class EnterExitTransitionModifierNode(
     LayoutAwareModifierNode,
     ModifierLocalModifierNode {
 
-    var mutableTransformState: SharedMutableTransformState = mutableTransformState
+    var mutableTransformState: SharedMutableTransformState? = mutableTransformState
         set(value) {
             if (field != value) {
                 field = value
-                provide(ModifierLocalSharedMutableTransformState, value)
+                if (value != null) {
+                    provide(ModifierLocalSharedMutableTransformState, value)
+                }
             }
         }
 
-    override val providedValues =
+    private val transformStateMap =
         modifierLocalMapOf(ModifierLocalSharedMutableTransformState to mutableTransformState)
 
+    override val providedValues: ModifierLocalMap
+        get() = if (mutableTransformState != null) transformStateMap else modifierLocalMapOf()
+
     override fun onPlaced(coordinates: LayoutCoordinates) {
-        this.mutableTransformState.parentLayoutCoordinates = coordinates
+        this.mutableTransformState?.parentLayoutCoordinates = coordinates
     }
 
     private var lookaheadConstraintsAvailable = false
@@ -1747,18 +1759,23 @@ private class EnterExitTransitionModifierNode(
             val animSlideOffsetState =
                 slideAnimation?.animate(
                     transitionSpec = slideSpec,
-                    forcedInitialValue = mutableTransformState.slideHandoffValue,
-                    forcedInitialVelocity = mutableTransformState.slideHandoffVelocity,
+                    forcedInitialValue = mutableTransformState?.slideHandoffValue,
+                    forcedInitialVelocity = mutableTransformState?.slideHandoffVelocity,
                 ) {
                     slideTargetValueByState(it, target)
                 }
 
             return layout(currentSize.width, currentSize.height) {
+                val mutableState = mutableTransformState
+                if (mutableState?.isMutating == true) {
+                    mutableState.evaluateTransformBlock(measuredSize)
+                    // Force the layer to update with the newly evaluated transform immediately
+                    // before `placeWithLayer` places children (such as in-place shared elements).
+                    updateLayerBlock(layerBlock)
+                }
+                val slideOffset = animSlideOffsetState?.value ?: IntOffset.Zero
                 val combinedSlideOffset =
-                    mutableTransformState.combinedSlide(
-                        transitionValue = animSlideOffsetState?.value ?: IntOffset.Zero,
-                        fullSize = measuredSize,
-                    )
+                    mutableState?.combinedSlide(transitionValue = slideOffset) ?: slideOffset
 
                 val offset =
                     (currentAlignment?.align(target, currentSize, LayoutDirection.Ltr)
@@ -1811,7 +1828,7 @@ private class EnterExitTransitionElement(
     var slideAnimation: Transition<EnterExitState>.DeferredAnimation<IntOffset, AnimationVector2D>?,
     var enter: EnterTransition,
     var exit: ExitTransition,
-    var mutableTransformState: SharedMutableTransformState,
+    var mutableTransformState: SharedMutableTransformState?,
     var isEnabled: () -> Boolean,
     var graphicsLayerBlock: GraphicsLayerBlockForEnterExit,
 ) : ModifierNodeElement<EnterExitTransitionModifierNode>() {

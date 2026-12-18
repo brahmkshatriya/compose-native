@@ -20,8 +20,13 @@ import androidx.collection.MutableIntObjectMap
 import androidx.collection.MutableScatterMap
 import androidx.collection.mutableIntSetOf
 import androidx.collection.mutableObjectListOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.currentTimeMillis
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.internal.focusExt
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
@@ -31,6 +36,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastJoinToString
+import androidx.compose.ui.window.findFirstEligibleA11YElementToFocus
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.browser.document
 import kotlinx.coroutines.CoroutineScope
@@ -47,12 +53,15 @@ import org.w3c.dom.HTMLElement
 import org.w3c.dom.events.Event
 import org.w3c.dom.events.KeyboardEvent
 
-internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
-    PlatformContext.SemanticsOwnerListener {
+
+internal class ComposeWebSemanticsListener(
+    val webSemanticsRoot: HTMLElement,
+) : PlatformContext.SemanticsOwnerListener {
 
     private val invalidationChannel =
         Channel<Unit>(1, onBufferOverflow = BufferOverflow.DROP_LATEST)
-    private val syncTriggerChannel = Channel<Long>(1, onBufferOverflow = BufferOverflow.DROP_LATEST)
+    private val syncTriggerChannel =
+        Channel<Long>(1, onBufferOverflow = BufferOverflow.DROP_LATEST)
 
     private companion object {
         const val MAX_TIME_IN_DEBOUNCE_MS = 1000L
@@ -63,9 +72,25 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
     private var hasStopped = false
     private val startJob = Job()
 
+    // The focus request is processed in syncSemanticsWithWebA11Y();
+    // Also see applyActivationFocus()
+    private var hasPendingActivationFocusRequest = false
+
+    internal fun onUserActivationRequested() {
+        hasPendingActivationFocusRequest = true
+        // Before a11y is activated, `pointer-events: none` lets pointer events
+        // pass through the a11y tree to the canvas below.
+        // TalkBack (Android) touch exploration (moving a finger over the UI) requires the a11y
+        // elements to participate in hit testing so it can announce their descriptions.
+        // Remove the override to let the browser target those elements:
+        webSemanticsRoot.style.removeProperty("pointer-events")
+    }
+
     /**
-     * @param coroutineScope The [CoroutineScope] used to run this listener, typically the
-     *   composition scope so the listener follows the composition lifecycle.
+     * Starts the sync loop, which keeps the a11y tree in sync with the Compose semantics.
+     *
+     * @param coroutineScope The [CoroutineScope] used to run this listener,
+     * typically the composition scope so the listener follows the composition lifecycle.
      */
     internal fun start(coroutineScope: CoroutineScope) {
         check(!hasStopped) { "ComposeWebSemanticsListener can't be started after it was stopped" }
@@ -73,26 +98,26 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
         hasStarted = true
 
         // Here we do the following:
-        // - Every invalidation doesn't trigger an a11y tree sync immediately, but only after the
-        // changes have settled (debounce 100ms).
-        // - We track the time spent in "debounce", so eventually it must sync the a11y tree despite
-        // no pause in invalidation events (the changes couldn't settle).
-        // So the a11y tree sync will happen either when the changes have settled or when the
-        // timeSpentInDebounce exceeds 1000 ms.
+        // - Every invalidation doesn't trigger an a11y tree sync immediately, but only after the changes have settled (debounce 100ms).
+        // - We track the time spent in "debounce", so eventually it must sync the a11y tree despite no pause in invalidation events (the changes couldn't settle).
+        // So the a11y tree sync will happen either when the changes have settled or when the timeSpentInDebounce exceeds 1000 ms.
 
         /*
-             1) --x-x-x-x-------------------------------------------------
-                        |--- 100ms ---| -> sync after changes settle
+              1) --x-x-x-x-------------------------------------------------
+                         |--- 100ms ---| -> sync after changes settle
 
-             2) ---x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x--
-                   |-------- 1000ms -------| spent 1 second debouncing
-                                           |-> forced sync
+              2) ---x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x--
+                    |-------- 1000ms -------| spent 1 second debouncing
+                                            |-> forced sync
 
-             3) ----------------------------x-x-x-x-x-x-x-x---------------
-                |---------- 1200ms ---------|             |--- 100 ms ---| -> sync after changes settle
-                                            | No forced sync here, because the debouncing has just started
-        */
-        coroutineScope.launch(context = startJob, start = CoroutineStart.UNDISPATCHED) {
+              3) ----------------------------x-x-x-x-x-x-x-x---------------
+                 |---------- 1200ms ---------|             |--- 100 ms ---| -> sync after changes settle
+                                             | No forced sync here, because the debouncing has just started
+         */
+        coroutineScope.launch(
+            context = startJob,
+            start = CoroutineStart.UNDISPATCHED
+        ) {
             var timeSpentDebouncing = 0L
             var lastDebouncedTime = 0L
             var lastSyncTime = currentTimeMillis()
@@ -111,8 +136,7 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
                     }
 
                     if (timeSpentDebouncing >= MAX_TIME_IN_DEBOUNCE_MS) {
-                        // we've been debouncing for too long, but must sync periodically, so force
-                        // a sync
+                        // we've been debouncing for too long, but must sync periodically, so force a sync
                         lastDebouncedTime = 0L
                         lastSyncTime = currentTime
                         syncSemanticsWithWebA11Y()
@@ -139,8 +163,7 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
             }
         }
 
-        // Event delegation: all nodes delegate to global accessibility action listeners.
-        webSemanticsRoot.addEventListener("click", onClick)
+        // Slider key events are delegated to the accessibility root.
         webSemanticsRoot.addEventListener("keydown", onKeyDown)
     }
 
@@ -162,8 +185,24 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
         invalidationChannel.trySend(Unit)
     }
 
-    override fun onLayoutChange(semanticsOwner: SemanticsOwner, semanticsNodeId: Int) {
+    override fun onLayoutChange(
+        semanticsOwner: SemanticsOwner, semanticsNodeId: Int
+    ) {
         invalidationChannel.trySend(Unit)
+    }
+
+    /**
+     * Once the A11Y is activated, the activation button is removed and users expect to start
+     * interacting with the app. We have to focus the appropriate a11y node.
+     */
+    private fun applyActivationFocus() {
+        val element = findFirstEligibleA11YElementToFocus(
+            webSemanticsRoot = webSemanticsRoot,
+            a11yNodeToSemanticsNode = a11yNodeToSemanticsNode
+        ) ?: return
+
+        if (!element.hasAttribute("tabindex")) element.tabIndex = -1
+        focusExt(element, true)
     }
 
     // Three array deques for dfs traversal / tree sync:
@@ -182,26 +221,30 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
     // Responsible for scroll synchronization between Compose and Dom tree
     private val a11YScrollController = A11YScrollController(idToA11YNode, a11yNodeToSemanticsNode)
 
-    /**
-     * Event delegation: Single shared click listener for all a11y nodes with
-     * SemanticsActions.OnClick. It's expected to be triggered by A11Y tools and tests
-     * (element.click()), not by pointer input.
-     */
-    private val onClick: (Event) -> Unit = onClick@{ event ->
-        val semanticsNode =
-            (event.target as? HTMLElement)?.let { a11yNodeToSemanticsNode[it] } ?: return@onClick
+    private val a11YFocusRecovery = A11YFocusRecovery(webSemanticsRoot, a11yNodeToSemanticsNode)
 
+    /**
+     * Shared click handler attached directly to nodes with SemanticsActions.OnClick so browsers
+     * expose each clickable node as an accessibility action target.
+     * It's expected to be triggered by A11Y tools and tests (element.click()), not by pointer input.
+     */
+    private val onClick: (Event) -> Unit = onClick@ { event ->
+        val semanticsNode = (event.currentTarget as? HTMLElement)
+            ?.let { a11yNodeToSemanticsNode[it] }
+            ?: return@onClick
+
+        // A nested control handles its own activation without also activating its ancestors.
+        event.stopPropagation()
         val config = semanticsNode.config
 
-        if (
-            !config.contains(SemanticsProperties.Disabled) &&
-                config.contains(SemanticsActions.OnClick)
+        if (!config.contains(SemanticsProperties.Disabled) &&
+            config.contains(SemanticsActions.OnClick)
         ) {
             config[SemanticsActions.OnClick].action?.invoke()
         }
     }
 
-    private val onKeyDown: (Event) -> Unit = onKeyDown@{ event ->
+    private val onKeyDown: (Event) -> Unit = onKeyDown@ { event ->
         val keyboardEvent = event as? KeyboardEvent ?: return@onKeyDown
         val target = event.target as? HTMLElement ?: return@onKeyDown
         val semanticsNode = a11yNodeToSemanticsNode[target] ?: return@onKeyDown
@@ -215,21 +258,25 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
 
     /**
      * Updates the A11Y DOM to mirror all current semantics owners using only necessary structural
-     * changes. The tree is updated incrementally instead of being rebuilt from scratch on every
-     * sync. Elements whose semantics node and parent remain unchanged must not be detached, because
-     * assistive technologies may lose their current accessibility node when it is reattached. HTML
-     * elements are reused by semantics node ID and moved only when their parent or sibling position
-     * changes.
+     * changes. The tree is updated incrementally instead of being rebuilt from scratch on every sync.
+     * Elements whose semantics node and parent remain unchanged must not be detached, because
+     * assistive technologies may lose their current accessibility node when it is reattached.
+     * HTML elements are reused by semantics node ID and moved only when their parent or sibling
+     * position changes.
      */
     private fun syncSemanticsWithWebA11Y() {
         targetParentToChildren.clear()
         targetChildToParent.clear()
 
-        semanticsOwners.forEach { syncSemanticsWithWebA11Y(it) }
+        // Property updates and structural changes can cause the browser to drop DOM focus. Ensure focus recovery:
+        a11YFocusRecovery.onSyncStarted()
+
+        semanticsOwners.forEach {
+            syncSemanticsWithWebA11Y(it)
+        }
 
         // Move surviving nodes to their target parents before removing obsolete elements.
-        // Otherwise, removing an obsolete parent would also temporarily detach surviving
-        // descendants.
+        // Otherwise, removing an obsolete parent would also temporarily detach surviving descendants.
         targetParentToChildren.forEach { parent, targetChildren ->
             placeA11YChildrenInOrder(parent, targetChildren)
         }
@@ -246,6 +293,7 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
         removedIds.forEach { id ->
             val htmlNode = idToA11YNode.remove(id)
             if (htmlNode != null) {
+                htmlNode.removeEventListener("click", onClick)
                 a11yNodeToSemanticsNode.remove(htmlNode)
             }
             a11YScrollController.onNodeRemoved(id, htmlNode)
@@ -253,6 +301,14 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
 
         a11YScrollController.applyScrollOffsets()
         updateInertRoots()
+
+        // Once the sync completes, restore the focus if necessary:
+        a11YFocusRecovery.onSyncFinished()
+
+        if (hasPendingActivationFocusRequest) {
+            applyActivationFocus()
+            hasPendingActivationFocusRequest = false
+        }
     }
 
     // The last (top) root is never inert.
@@ -272,7 +328,9 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
         }
     }
 
-    /** Syncs the tree corresponding to [semanticsOwner] and records its target DOM structure. */
+    /**
+     * Syncs the tree corresponding to [semanticsOwner] and records its target DOM structure.
+     */
     private fun syncSemanticsWithWebA11Y(semanticsOwner: SemanticsOwner) {
         fun SemanticsNode.isValid() = layoutNode.let { it.isPlaced && it.isAttached }
 
@@ -286,10 +344,9 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
         dfsA11YParents.addLast(webSemanticsRoot)
         dfsA11YReachabilities.addLast(A11YReachability.DirectlyReachable)
 
-        val rootPosition =
-            webSemanticsRoot.getBoundingClientRect().let {
-                Offset(it.left.toFloat(), it.top.toFloat())
-            }
+        val rootPosition = webSemanticsRoot.getBoundingClientRect().let {
+            Offset(it.left.toFloat(), it.top.toFloat())
+        }
 
         while (!dfsSemanticsNodes.isEmpty()) {
             val node = dfsSemanticsNodes.removeLast()
@@ -298,34 +355,26 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
 
             // `config` recreates the merged subtree on every call, so read it once
             val config = node.config
-            val children = node.replacedChildren
+            val children = node.placedA11YChildren()
             val nodeReachability = node.a11yReachability(parentReachability)
             val isA11YReachable = nodeReachability.isReachable()
 
-            val htmlNode =
-                syncNode(
-                    semanticsNode = node,
-                    config = config,
-                    htmlParent = htmlParent,
-                    rootPosition = rootPosition,
-                    isA11YReachable = isA11YReachable,
-                )
+            val htmlNode = syncNode(
+                semanticsNode = node,
+                config = config,
+                htmlParent = htmlParent,
+                rootPosition = rootPosition,
+                isA11YReachable = isA11YReachable
+            )
             if (config.hasNonEditableText()) {
                 // Usually, the order of SemanticsNode children matches the mirroring a11y HTML.
                 // But for text with links we have to interleave text parts with links.
                 // We split text into parts: plain text fragments and links.
                 // That's why a text node doesn't push its children to the traversal queue.
                 // It handles its link children itself:
-                syncTextContentAndChildren(
-                    node,
-                    config,
-                    children,
-                    htmlNode,
-                    rootPosition,
-                    nodeReachability,
-                )
+                syncTextContentAndChildren(node, config, children, htmlNode, rootPosition, nodeReachability)
             } else {
-                pushNodesForTraversal(children, htmlNode, nodeReachability)
+                pushNodesForTraversal(node, children, htmlNode, nodeReachability)
             }
             check(htmlNode !== htmlParent) { "A11Y node ${node.id} cannot be its own parent" }
             targetParentToChildren.getOrPut(htmlParent) { mutableListOf() }.add(htmlNode)
@@ -338,15 +387,40 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
      * @param htmlParent - the a11y (dom) parent element to contain the children a11y elements
      */
     private fun pushNodesForTraversal(
+        parent: SemanticsNode,
         children: List<SemanticsNode>,
         htmlParent: HTMLElement,
         parentA11YExposure: A11YReachability,
     ) {
-        val reversedChildren = children.asReversed()
+        // The reachability inherited by the children hoisted from the flattened wrappers.
+        // The other children inherit parentA11YExposure.
+        val hoistedReachabilities = MutableIntObjectMap<A11YReachability>()
+        val flattenedChildren = children.flattenA11YWrappers(parentA11YExposure, hoistedReachabilities)
+        if (flattenedChildren.isEmpty()) return
+
+        // Prepare the children bounds to avoid recomputing them during grouping and comparison.
+        val bounds = MutableIntObjectMap<Rect>(flattenedChildren.size)
+        flattenedChildren.fastForEach { child ->
+            // Scroll-reachable children remain accessible offscreen, where clipped bounds may be empty,
+            // so use unclipped bounds.
+            bounds[child.id] = if (parentA11YExposure == A11YReachability.ReachableByScroll) {
+                child.unclippedBoundsInWindowForWeb()
+            } else {
+                child.boundsInWindow
+            }
+        }
+
+        val reversedChildren = parent.sortByGeometryGroupingsForWeb(
+            parentListToSort = flattenedChildren,
+            boundsOf = { checkNotNull(bounds[it.id]) }
+        ).asReversed()
+
         dfsSemanticsNodes.addAll(reversedChildren)
-        repeat(reversedChildren.size) {
+        reversedChildren.fastForEach { child ->
             dfsA11YParents.addLast(htmlParent)
-            dfsA11YReachabilities.addLast(parentA11YExposure)
+            dfsA11YReachabilities.addLast(
+                hoistedReachabilities.getOrDefault(child.id, parentA11YExposure)
+            )
         }
     }
 
@@ -390,7 +464,10 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
         return htmlNode
     }
 
-    private fun placeA11YChildrenInOrder(parent: HTMLElement, children: List<HTMLElement>) {
+    private fun placeA11YChildrenInOrder(
+        parent: HTMLElement,
+        children: List<HTMLElement>,
+    ) {
         var current = parent.firstElementChild?.nextExpectedSibling(parent)
 
         children.fastForEach { child ->
@@ -415,8 +492,8 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
     }
 
     /**
-     * Writes the state of [semanticsNode] onto [htmlNode]: the text, the ARIA attributes and role,
-     * the size and the position.
+     * Writes the state of [semanticsNode] onto [htmlNode]:
+     * the text, the ARIA attributes and role, the size and the position.
      */
     private fun syncNodeProperties(
         semanticsNode: SemanticsNode,
@@ -445,17 +522,22 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
 
         val disabled = SemanticsProperties.Disabled in config
 
+        if (config.contains(SemanticsActions.OnClick)) {
+            htmlNode.addEventListener("click", onClick)
+        } else {
+            htmlNode.removeEventListener("click", onClick)
+        }
+
         if (config.contains(SemanticsProperties.EditableText)) {
             val editableText = config[SemanticsProperties.EditableText].text
-
+           
             val isObfuscatedPassword = config.isObfuscatedPassword()
-            val exposedEditableText =
-                if (isObfuscatedPassword) {
-                    obfuscatedPassword(editableText)
-                } else {
-                    editableText
-                }
-            if (htmlNode.textContent != exposedEditableText) {
+            val exposedEditableText = if (isObfuscatedPassword) {
+                obfuscatedPassword(editableText)
+            } else {
+                editableText
+            }
+             if (htmlNode.textContent != exposedEditableText) {
                 htmlNode.textContent = exposedEditableText
             }
 
@@ -471,13 +553,15 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
 
             if (justCreated) {
                 htmlNode.style.setProperty("touch-action", "none")
-                htmlNode.addEventListener("focus") { htmlNode.click() }
+                htmlNode.addEventListener("focus") {
+                    htmlNode.click()
+                }
             }
         }
 
         if (SemanticsProperties.MaxTextLength in config) {
             val maxTextLength = config[SemanticsProperties.MaxTextLength]
-            if (maxTextLength > 0) {
+            if(maxTextLength > 0) {
                 htmlNode.setAttribute("maxlength", maxTextLength.toString())
             }
         } else {
@@ -500,13 +584,13 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
         val roleId = config.getRoleId()
         setA11YAriaRole(element = htmlNode, roleId)
 
-        if (
-            roleId == AriaRoleId.Slider &&
-                !config.contains(SemanticsProperties.Disabled) &&
-                config.contains(SemanticsActions.SetProgress)
+        if (roleId == AriaRoleId.Slider &&
+            !config.contains(SemanticsProperties.Disabled) &&
+            config.contains(SemanticsActions.SetProgress)
         ) {
             htmlNode.setAttribute("tabindex", "0")
-        } else {
+        } else if (htmlNode.getAttribute("tabindex") != "-1") {
+            // Remove obsolete tab stops without clearing programmatic focusability (tabindex="-1").
             htmlNode.removeAttribute("tabindex")
         }
 
@@ -565,10 +649,8 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
             val parentScroll = a11YScrollController.getScrollOffset(parentSemanticsNode)
             setSizeAndPosition(
                 htmlNode,
-                (positionInRoot.x - parentSemanticsNode.positionInRoot.x) / density +
-                    parentScroll.x,
-                (positionInRoot.y - parentSemanticsNode.positionInRoot.y) / density +
-                    parentScroll.y,
+                (positionInRoot.x - parentSemanticsNode.positionInRoot.x) / density + parentScroll.x,
+                (positionInRoot.y - parentSemanticsNode.positionInRoot.y) / density + parentScroll.y,
                 width,
                 height,
             )
@@ -581,8 +663,8 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
      *
      * A link doesn't have its own text in the semantics tree: the whole text (including the links)
      * belongs to the text node, while every link range is a separate child node marked with
-     * [SemanticsProperties.LinkTestMarker]. Exposing it as is would read the link text twice, so
-     * the text is split and interleaved with the link nodes:
+     * [SemanticsProperties.LinkTestMarker]. Exposing it as is would read the link text twice,
+     * so the text is split and interleaved with the link nodes:
      * ```
      * Semantics nodes:                     HTML nodes:
      *
@@ -593,7 +675,6 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
      *                                        ", please"
      *                                      </div>
      * ```
-     *
      * Note that the empty text parts (here: the one before the first link) are skipped.
      *
      * If the text parts don't surround the link children exactly (for example, a link clipped by
@@ -615,8 +696,7 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
         val linksCount = children.count { it.config.contains(SemanticsProperties.LinkTestMarker) }
 
         val split = if (linksCount == 0) null else splitTextAndLinks(texts)
-        // Null if the parts don't surround the link children exactly: the whole text is exposed
-        // then.
+        // Null if the parts don't surround the link children exactly: the whole text is exposed then.
         val textParts = split?.textParts?.takeIf { split.matchesLinksCount(linksCount) }
 
         val text = texts.fastJoinToString("\n") { it.text }
@@ -633,9 +713,9 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
         children.fastForEach { child ->
             val childConfig = child.config
             if (!childConfig.contains(SemanticsProperties.LinkTestMarker)) {
-                val deferred =
-                    deferredChildren
-                        ?: mutableListOf<SemanticsNode>().also { deferredChildren = it }
+                val deferred = deferredChildren ?: mutableListOf<SemanticsNode>().also {
+                    deferredChildren = it
+                }
                 deferred.add(child)
                 return@fastForEach
             }
@@ -644,20 +724,19 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
                 targetTextAndLinks.add(textParts[linkIndex])
             }
 
-            val linkChildren = child.replacedChildren
-            val linkHtmlNode =
-                syncNode(
-                    semanticsNode = child,
-                    config = childConfig,
-                    htmlParent = htmlNode,
-                    rootPosition = rootPosition,
-                    text = split?.linkTexts?.getOrNull(linkIndex),
-                )
+            val linkChildren = child.placedA11YChildren()
+            val linkHtmlNode = syncNode(
+                semanticsNode = child,
+                config = childConfig,
+                htmlParent = htmlNode,
+                rootPosition = rootPosition,
+                text = split?.linkTexts?.getOrNull(linkIndex),
+            )
             targetTextAndLinks.add(linkHtmlNode)
             targetParentToChildren.getOrPut(htmlNode) { mutableListOf() }.add(linkHtmlNode)
             targetChildToParent[linkHtmlNode] = htmlNode
             // A link node is expected to be a leaf, but don't rely on it.
-            pushNodesForTraversal(linkChildren, linkHtmlNode, a11YReachability)
+            pushNodesForTraversal(child, linkChildren, linkHtmlNode, a11YReachability)
 
             linkIndex++
         }
@@ -667,7 +746,7 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
         }
 
         updateTextAndLinks(htmlNode, targetTextAndLinks, a11YScrollController.getScrollSizer(node))
-        deferredChildren?.let { pushNodesForTraversal(it, htmlNode, a11YReachability) }
+        deferredChildren?.let { pushNodesForTraversal(node, it, htmlNode, a11YReachability) }
     }
 
     /** Updates the text fragments and semantic link elements after the optional scroll sizer. */
@@ -708,11 +787,10 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
         // Regular semantics children follow the text/link prefix and are placed later.
         while (current != null) {
             val currentElement = current as? HTMLElement
-            val isRegularSemanticsChild =
-                currentElement
-                    ?.let { a11yNodeToSemanticsNode[it] }
-                    ?.config
-                    ?.contains(SemanticsProperties.LinkTestMarker) == false
+            val isRegularSemanticsChild = currentElement
+                ?.let { a11yNodeToSemanticsNode[it] }
+                ?.config
+                ?.contains(SemanticsProperties.LinkTestMarker) == false
             if (isRegularSemanticsChild) break
 
             val next = current?.nextSibling
@@ -722,25 +800,27 @@ internal class ComposeWebSemanticsListener(val webSemanticsRoot: HTMLElement) :
     }
 
     internal fun stop() {
-        if (!hasStarted || hasStopped) return
+        if (hasStopped) return
+        hasStopped = true
 
-        webSemanticsRoot.removeEventListener("click", onClick)
         webSemanticsRoot.removeEventListener("keydown", onKeyDown)
-        a11YScrollController.clear()
+        semanticsOwners.clear()
+        invalidationChannel.close()
+        syncTriggerChannel.close()
+        startJob.cancel()
+        clearTree()
+    }
 
+    private fun clearTree() {
+        a11YScrollController.clear()
         dfsSemanticsNodes.clear()
         dfsA11YParents.clear()
         dfsA11YReachabilities.clear()
+        idToA11YNode.forEach { _, htmlNode -> htmlNode.removeEventListener("click", onClick) }
         idToA11YNode.clear()
         a11yNodeToSemanticsNode.clear()
         targetParentToChildren.clear()
         targetChildToParent.clear()
-
-        invalidationChannel.close()
-        syncTriggerChannel.close()
-        startJob.cancel()
-
         removeAllChildrenOf(webSemanticsRoot)
-        hasStopped = true
     }
 }

@@ -19,14 +19,19 @@
 package androidx.compose.ui.test
 
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.annotation.RestrictTo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.snapshots.ObserverHandle
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.node.RootForTest
@@ -34,8 +39,10 @@ import androidx.compose.ui.node.RootForTest.UncaughtExceptionHandler
 import androidx.compose.ui.platform.InfiniteAnimationPolicy
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.platform.WindowRecomposerPolicy
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.ComposeRootRegistry.OnRegistrationChangedListener
 import androidx.compose.ui.test.failure.FailurePipelineRunner
+import androidx.compose.ui.test.snapshots.StateIntegrityRegistry
 import androidx.compose.ui.unit.Density
 import androidx.core.os.HandlerCompat
 import androidx.test.core.app.ActivityScenario
@@ -43,6 +50,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.PrintStream
 import java.io.PrintWriter
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -400,6 +408,7 @@ public sealed interface AndroidComposeUiTest<A : ComponentActivity> :
      * Sets the [ComposeAccessibilityValidator] to perform the accessibility checks with. Providing
      * `null` means disabling the accessibility checks
      */
+    @Suppress("BanRestrictTo")
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public fun setComposeAccessibilityValidator(validator: ComposeAccessibilityValidator?)
 }
@@ -576,9 +585,15 @@ internal constructor(
 
     private val failurePipelineRunner = FailurePipelineRunner(config)
 
+    private val stateIntegrityRegistry =
+        StateIntegrityRegistry(::withSnapshotApplyGuard, ::sendApplyNotificationsOnUiThread)
+    // Whether runOnEachSnapshotApply blocks are running on the current thread
+    private val isInSnapshotApplyBlock = ThreadLocal<Boolean>()
     private val mainClockImpl: MainTestClockImpl
     private lateinit var composeIdlingResource: ComposeIdlingResource
     private var idlingStrategy: IdlingStrategy = EspressoLink(idlingResourceRegistry)
+
+    private val mainChoreographer by lazy { runOnUiThread { Choreographer.getInstance() } }
 
     private lateinit var recomposer: Recomposer
 
@@ -721,11 +736,16 @@ internal constructor(
         return result
     }
 
-    /** Checks if there are any pending uncaught coroutine or recomposition exceptions. */
+    /**
+     * Checks if there are any pending uncaught coroutine, recomposition or
+     * [runOnEachSnapshotApply][ComposeUiTest.runOnEachSnapshotApply] exceptions.
+     */
+    @Suppress("BanRestrictTo")
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public fun checkPendingExceptions() {
         throwPendingException()
         coroutineExceptionHandler.throwUncaught()
+        stateIntegrityRegistry.throwIfFailed()
     }
 
     /**
@@ -733,6 +753,7 @@ internal constructor(
      *
      * @param throwable error that caused the test failure
      */
+    @Suppress("BanRestrictTo")
     @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public fun handleTestFailureAndRethrow(throwable: Throwable): Nothing {
         failurePipelineRunner.runPipeline(
@@ -771,7 +792,11 @@ internal constructor(
                             withTestCoroutines {
                                 withWindowRecomposer {
                                     withComposeIdlingResource {
-                                        withConfiguredInputMode { testReceiverScope.block() }
+                                        withConfiguredInputMode {
+                                            stateIntegrityRegistry.withRegistry {
+                                                testReceiverScope.block()
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -826,6 +851,7 @@ internal constructor(
     }
 
     private fun waitForIdle(atLeastOneRootExpected: Boolean) {
+        checkNotInSnapshotApplyBlock()
         // First wait until we have a compose root (in case an Activity is being started)
         composeRootRegistry.waitForComposeRoots(atLeastOneRootExpected)
         // Then await composition(s)
@@ -835,20 +861,23 @@ internal constructor(
         waitForNextChoreographerFrame()
         // Check if a coroutine threw an uncaught exception
         coroutineExceptionHandler.throwUncaught()
+        // Check if a runOnEachSnapshotApply block failed
+        stateIntegrityRegistry.throwIfFailed()
     }
 
     private fun waitForNextChoreographerFrame() {
-        val view =
-            composeRootRegistry
-                .getRegisteredComposeRoots()
-                .map { it.view.rootView }
-                .firstOrNull { it.isAttachedToWindow }
-        if (view != null) {
-            var frameHit = false
+        val anyRootAttached =
+            composeRootRegistry.getRegisteredComposeRoots().any {
+                it.view.rootView.isAttachedToWindow
+            }
+        if (anyRootAttached) {
+            val frameHit = AtomicBoolean(false)
+            val handler = Handler(Looper.getMainLooper())
             // The animation callback is called before draw, so post a message from the callback
-            // that will be executed after draw happened
-            view.postOnAnimation { view.post { frameHit = true } }
-            while (!frameHit) {
+            // that will be executed after draw happened. Neither callback may depend on the
+            // selected view remaining attached.
+            mainChoreographer.postFrameCallback { handler.post { frameHit.set(true) } }
+            while (!frameHit.get()) {
                 idlingStrategy.runUntilIdle()
                 throwPendingException()
             }
@@ -903,11 +932,13 @@ internal constructor(
                 }
                 block()
             } finally {
-                // Stop the recomposer:
-                recomposer.cancel()
-                // Cancel our scope to ensure there are no active coroutines when
-                // cleanupTestCoroutines is called in the CleanupCoroutinesStatement
-                recomposerCoroutineScope.cancel()
+                runOnUiThread {
+                    // Stop the recomposer:
+                    recomposer.cancel()
+                    // Cancel our scope to ensure there are no active coroutines when
+                    // cleanupTestCoroutines is called in the CleanupCoroutinesStatement
+                    recomposerCoroutineScope.cancel()
+                }
                 // Remove the exception handler installer
                 composeRootRegistry.removeOnRegistrationChangedListener(rootRegistrationListener)
 
@@ -922,8 +953,10 @@ internal constructor(
         } finally {
             // runTest {} as the last step -
             // to replace deprecated TestCoroutineScope.cleanupTestCoroutines
-            frameClockCoroutineScope.runTest {}
-            frameClockCoroutineScope.cancel()
+            runOnUiThread {
+                frameClockCoroutineScope.runTest {}
+                frameClockCoroutineScope.cancel()
+            }
             coroutineExceptionHandler.throwUncaught()
         }
     }
@@ -977,6 +1010,7 @@ internal constructor(
         }
 
         override suspend fun awaitIdle() {
+            checkNotInSnapshotApplyBlock()
             // First wait until we have a compose root (in case an Activity is being started)
             composeRootRegistry.awaitComposeRoots()
             // Switch to a thread where we're allowed to call synchronization methods
@@ -990,6 +1024,8 @@ internal constructor(
             }
             // Check if a coroutine threw an uncaught exception
             coroutineExceptionHandler.throwUncaught()
+            // Check if a runOnEachSnapshotApply block failed
+            stateIntegrityRegistry.throwIfFailed()
         }
 
         @Suppress("BanThreadSleep")
@@ -998,6 +1034,7 @@ internal constructor(
             timeoutMillis: Long,
             condition: () -> Boolean,
         ) {
+            checkNotInSnapshotApplyBlock()
             val startTime = System.nanoTime()
 
             // With a StandardTestDispatcher, it could be that tasks are due which can satisfy the
@@ -1013,12 +1050,16 @@ internal constructor(
                 // Let Android run measure, draw and in general any other async operations.
                 Thread.sleep(10)
                 throwPendingException()
+                // Check if a runOnEachSnapshotApply block failed, before it can cause a timeout
+                stateIntegrityRegistry.throwIfFailed()
                 if (System.nanoTime() - startTime > timeoutMillis * NanoSecondsPerMilliSecond) {
                     throw ComposeTimeoutException(
                         buildWaitUntilTimeoutMessage(timeoutMillis, conditionDescription)
                     )
                 }
             }
+            // Check if a runOnEachSnapshotApply block failed, also when the condition was met
+            stateIntegrityRegistry.throwIfFailed()
         }
 
         override fun registerIdlingResource(idlingResource: IdlingResource) {
@@ -1027,6 +1068,10 @@ internal constructor(
 
         override fun unregisterIdlingResource(idlingResource: IdlingResource) {
             idlingResourceRegistry.unregisterIdlingResource(idlingResource)
+        }
+
+        override fun runOnEachSnapshotApply(block: () -> Unit): ObserverHandle {
+            return stateIntegrityRegistry.runOnEachSnapshotApply(block)
         }
 
         override fun onNode(
@@ -1058,13 +1103,30 @@ internal constructor(
 
             runOnUiThread { currentActivity.setContent(recomposer, composable) }
 
-            // Synchronizing from the UI thread when we can't leads to a dead lock
-            if (
-                HasRobolectricFingerprint ||
-                    ComposeUiTestFlags.isMainThreadTestSynchronizationEnabledForDeviceTests
-            ) {
-                waitForIdle()
-            }
+            waitForIdle()
+            // Gaining focus can change the input mode and isWindowFocused, so settle again.
+            if (waitForInitialWindowFocus()) waitForIdle()
+        }
+
+        /**
+         * Before API 33, ViewRootImpl re-applies the system touch mode when a window gains focus.
+         * If that happens after setContent returns, a test already in keyboard mode loses key
+         * focus. Waits (best effort) for a focusable compose root to gain window focus, and returns
+         * whether it had to wait and focus arrived.
+         */
+        private fun waitForInitialWindowFocus(): Boolean =
+            Build.VERSION.SDK_INT < 33 &&
+                !focusableRootHasWindowFocus() &&
+                pollOnUiThread { focusableRootHasWindowFocus() }
+
+        private fun focusableRootHasWindowFocus(): Boolean = runOnUiThread {
+            val roots =
+                composeRootRegistry.getRegisteredComposeRoots().filter {
+                    val flags =
+                        (it.view.rootView.layoutParams as? WindowManager.LayoutParams)?.flags ?: 0
+                    (flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0
+                }
+            roots.isEmpty() || roots.any { it.view.hasWindowFocus() }
         }
 
         override fun hasPendingWork(): Boolean {
@@ -1094,8 +1156,52 @@ internal constructor(
         }
     }
 
+    /**
+     * Runs [block] with the current thread marked as running runOnEachSnapshotApply blocks, so that
+     * [checkNotInSnapshotApplyBlock] catches the blocks that synchronize or look up nodes.
+     */
+    private fun withSnapshotApplyGuard(block: () -> Unit) {
+        val wasInBlock = isInSnapshotApplyBlock.get()
+        isInSnapshotApplyBlock.set(true)
+        try {
+            block()
+        } finally {
+            isInSnapshotApplyBlock.set(wasInBlock)
+        }
+    }
+
+    /**
+     * Sends the apply notifications of pending writes to global state on the main thread, where
+     * Compose sends them, so that it also waits until the main thread finishes sending the ones
+     * that it already started to send.
+     */
+    private fun sendApplyNotificationsOnUiThread() {
+        runOnUiThread { Snapshot.sendApplyNotifications() }
+    }
+
+    private fun checkNotInSnapshotApplyBlock() {
+        check(isInSnapshotApplyBlock.get() != true) {
+            "A runOnEachSnapshotApply block can't synchronize or look up nodes, e.g. with " +
+                "waitForIdle(), waitUntil(), assertExists() or performClick(). It runs while a " +
+                "snapshot is being applied, before the UI updates. Assert on the state that " +
+                "drives the UI instead, and move these calls out of the block."
+        }
+    }
+
     private inner class AndroidTestOwner : TestOwner {
+        /**
+         * Inside [ComposeUiTest.runWithoutImplicitWait] the UI is expected to be stable, so node
+         * queries reuse the collected semantics nodes instead of walking the semantics trees for
+         * every query. The cache is cleared when the suppression state changes or due tasks are
+         * run, as both can change the semantics trees.
+         */
+        private val semanticsNodesCache = SemanticsNodesCache(mainClockImpl)
+
         override var isImplicitWaitSuppressed: Boolean = false
+            set(value) {
+                field = value
+                semanticsNodesCache.clear()
+            }
 
         override val mainClock: MainTestClock
             get() = mainClockImpl
@@ -1103,14 +1209,27 @@ internal constructor(
         override fun <T> runOnUiThread(action: () -> T): T = testReceiverScope.runOnUiThread(action)
 
         override fun getRoots(atLeastOneRootExpected: Boolean): Set<RootForTest> {
+            checkNotInSnapshotApplyBlock()
             if (!isImplicitWaitSuppressed) {
                 waitForIdle(atLeastOneRootExpected)
             }
             return composeRootRegistry.getRegisteredComposeRoots()
         }
 
+        override fun getSemanticsNodes(
+            roots: Set<RootForTest>,
+            useUnmergedTree: Boolean,
+            skipDeactivatedNodes: Boolean,
+        ): List<SemanticsNode> =
+            if (isImplicitWaitSuppressed) {
+                semanticsNodesCache.getOrCollect(roots, useUnmergedTree, skipDeactivatedNodes)
+            } else {
+                collectSemanticsNodes(roots, useUnmergedTree, skipDeactivatedNodes)
+            }
+
         override fun runCurrent() {
             mainClockImpl.runCurrent()
+            semanticsNodesCache.clear()
         }
     }
 
@@ -1158,6 +1277,7 @@ internal class BeginningOfCascadingComposeErrors() : RuntimeException(MESSAGE) {
  * A validator that is used to run accessibility checks before every action through
  * [tryPerformAccessibilityChecks]
  */
+@Suppress("BanRestrictTo")
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public interface ComposeAccessibilityValidator {
     public fun check(view: View)
@@ -1191,6 +1311,7 @@ internal interface TestOwnerProvider {
  * [androidx.compose.ui.test.accessibility.disableAccessibilityChecks] to manage accessibility
  * checks in your tests. Passing `null` here disables the checks.
  */
+@Suppress("BanRestrictTo")
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public fun ComposeUiTest.setComposeAccessibilityValidator(
     validator: ComposeAccessibilityValidator?

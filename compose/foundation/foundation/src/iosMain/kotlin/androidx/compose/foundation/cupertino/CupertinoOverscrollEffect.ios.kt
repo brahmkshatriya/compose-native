@@ -207,7 +207,9 @@ internal class CupertinoOverscrollEffect(private val density: Float, val applyCl
                 CupertinoOverscrollAvailableDelta(0f, newOverscroll)
             }
         } else {
-            CupertinoOverscrollAvailableDelta(0f, newOverscroll)
+            // Delta goes deeper into the overscroll: let the scroll (and the nested scroll chain)
+            // have it first. Whatever it leaves unconsumed is added to the overscroll afterward.
+            CupertinoOverscrollAvailableDelta(delta, overscroll)
         }
     }
 

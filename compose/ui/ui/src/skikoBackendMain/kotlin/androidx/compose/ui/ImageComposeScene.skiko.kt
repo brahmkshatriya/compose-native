@@ -124,7 +124,6 @@ inline fun <R> ImageComposeScene.use(block: (ImageComposeScene) -> R): R {
  *   [rememberCoroutineScope]) and run recompositions.
  * @param content Composable content which needed to be rendered.
  */
-@OptIn(InternalComposeUiApi::class)
 class ImageComposeScene
 @ExperimentalComposeUiApi
 constructor(

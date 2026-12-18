@@ -29,7 +29,6 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.math.min
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.COpaquePointer
-import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.ObjCAction
 import kotlinx.cinterop.alloc
@@ -56,12 +55,15 @@ import platform.objc.objc_setAssociatedObject
  * Manages recomposition, frame adjustment, and rendering synchronization for all Compose containers
  * inside a single `UIWindow`.
  */
-internal class FrameChoreographer
-private constructor(window: UIWindow, baseCoroutineContext: CoroutineContext = Dispatchers.Main) {
+internal class FrameChoreographer private constructor(
+    window: UIWindow,
+    baseCoroutineContext: CoroutineContext = Dispatchers.Main
+) {
     companion object {
         fun choreographerForWindow(window: UIWindow): FrameChoreographer {
-            return window.frameChoreographer
-                ?: FrameChoreographer(window).also { window.frameChoreographer = it }
+            return window.frameChoreographer ?: FrameChoreographer(window).also {
+                window.frameChoreographer = it
+            }
         }
 
         @TestOnly
@@ -84,11 +86,12 @@ private constructor(window: UIWindow, baseCoroutineContext: CoroutineContext = D
         private const val FramesToAdvanceAfterInvalidation = 2
     }
 
-    /** Interface for receiving callbacks related to frame rendering and out-of-frame processing. */
+    /**
+     * Interface for receiving callbacks related to frame rendering and out-of-frame processing.
+     */
     interface Listener {
         /**
-         * Callback method triggered on each frame refresh in synchronization with the display's
-         * refresh rate.
+         * Callback method triggered on each frame refresh in synchronization with the display's refresh rate.
          */
         fun onDisplayLinkTick()
 
@@ -116,7 +119,9 @@ private constructor(window: UIWindow, baseCoroutineContext: CoroutineContext = D
          */
         fun onActivitiesEnded(count: Int = 1)
 
-        /** Releases this handler and ends any activities it still holds. */
+        /**
+         * Releases this handler and ends any activities it still holds.
+         */
         fun dispose()
     }
 
@@ -124,33 +129,34 @@ private constructor(window: UIWindow, baseCoroutineContext: CoroutineContext = D
 
     val coroutineContext: CoroutineContext = baseCoroutineContext + motionDurationScale
 
-    val frameRecomposer =
-        FrameRecomposer(coroutineContext = coroutineContext, invalidate = ::requestFrame)
+    val frameRecomposer = FrameRecomposer(
+        coroutineContext = coroutineContext,
+        invalidate = ::requestFrame
+    )
 
-    private val displayLink =
-        CADisplayLink.displayLinkWithTarget(
-                target = DisplayLinkProxy(::onDisplayLinkTick),
-                selector = NSSelectorFromString(DisplayLinkProxy::handleDisplayLinkTick.name),
-            )
-            .also { it.addToRunLoop(NSRunLoop.mainRunLoop, NSRunLoopCommonModes) }
+    private val displayLink = CADisplayLink.displayLinkWithTarget(
+        target = DisplayLinkProxy(::onDisplayLinkTick),
+        selector = NSSelectorFromString(DisplayLinkProxy::handleDisplayLinkTick.name)
+    ).also {
+        it.addToRunLoop(NSRunLoop.mainRunLoop, NSRunLoopCommonModes)
+    }
 
-    private val displayLinkFrameRate =
-        DisplayLinkFrameRate(displayLink).also {
-            val screen = window.windowScene?.screen ?: UIScreen.mainScreen
-            val maximumFramesPerSecond = screen.maximumFramesPerSecond
-            it.maximumFramesPerSecond = maximumFramesPerSecond
-            it.preferredFramesPerSecond = maximumFramesPerSecond
-        }
+    private val displayLinkFrameRate = DisplayLinkFrameRate(displayLink).also {
+        val screen = window.windowScene?.screen ?: UIScreen.mainScreen
+        val maximumFramesPerSecond = screen.maximumFramesPerSecond
+        it.maximumFramesPerSecond = maximumFramesPerSecond
+        it.preferredFramesPerSecond = maximumFramesPerSecond
+    }
 
     private val windowRef = WeakReference(window)
-    private val foregroundStateListener =
-        SceneForegroundStateListener(
-            getScene = { windowRef.get()?.windowScene },
-            onSceneForegroundStateChanged = { inForeground -> isSceneInForeground = inForeground },
-        )
+    private val foregroundStateListener = SceneForegroundStateListener(
+        getScene = { windowRef.get()?.windowScene },
+        onSceneForegroundStateChanged = { inForeground -> isSceneInForeground = inForeground }
+    )
 
-    private val reduceMotionStatusListener =
-        ReduceMotionStatusListener(onReduceMotionStatusChanged = ::updateMotionSpeed)
+    private val reduceMotionStatusListener = ReduceMotionStatusListener(
+        onReduceMotionStatusChanged = ::updateMotionSpeed
+    )
 
     private var isSceneInForeground: Boolean = foregroundStateListener.isSceneInForeground
         set(value) {
@@ -170,12 +176,11 @@ private constructor(window: UIWindow, baseCoroutineContext: CoroutineContext = D
     }
 
     /**
-     * The [listeners] list must not be changed when providing notifications. Also,
-     * [onDisplayLinkTick] callback must be called first for every listener no matter at what time
-     * it is added.
+     * The [listeners] list must not be changed when providing notifications. Also, [onDisplayLinkTick]
+     * callback must be called first for every listener no matter at what time it is added.
      *
-     * To satisfy the aforementioned conditions and reduce extra runtime memory allocations, use
-     * extra lists to hold pending adds / removals.
+     * To satisfy the aforementioned conditions and reduce extra runtime memory allocations,
+     * use extra lists to hold pending adds / removals.
      */
     private val listeners = mutableListOf<Listener>()
     private val pendingListenersToAdd = mutableListOf<Listener>()
@@ -195,14 +200,13 @@ private constructor(window: UIWindow, baseCoroutineContext: CoroutineContext = D
     }
 
     private fun updateMotionSpeed() {
-        motionDurationScale.scaleFactor =
-            if (UIAccessibilityIsReduceMotionEnabled()) {
-                // 0f would cause motion to finish in the next frame callback.
-                // See [MotionDurationScale.scaleFactor] for more details.
-                0f
-            } else {
-                1f / (windowRef.get()?.layer?.speed?.takeIf { it > 0 } ?: 1f)
-            }
+        motionDurationScale.scaleFactor = if (UIAccessibilityIsReduceMotionEnabled()) {
+            // 0f would cause motion to finish in the next frame callback.
+            // See [MotionDurationScale.scaleFactor] for more details.
+            0f
+        } else {
+            1f / (windowRef.get()?.layer?.speed?.takeIf { it > 0 } ?: 1f)
+        }
     }
 
     fun addListener(listener: Listener) {
@@ -219,32 +223,81 @@ private constructor(window: UIWindow, baseCoroutineContext: CoroutineContext = D
         displayLinkFrameRate.voteFrameRate(frameRate, frameRateCategory)
     }
 
-    fun performOutsideRecomposerFrame(action: () -> Unit) {
-        if (isPerformingRecomposerFrame) {
-            pendingOutsideRecomposerFrameActions.add(action)
-        } else {
-            action()
-        }
-    }
+    private var reentrancyDepth = 0
 
-    private var pendingOutsideRecomposerFrameActions = mutableListOf<() -> Unit>()
+    private val dispatchedTasks = mutableListOf<() -> Unit>()
 
-    private var isPerformingRecomposerFrame = false
+    /**
+     * Runs [task] non-reentrantly; if a guarded call is already in progress, runs [task] instead
+     * once the outermost guarded call finishes.
+     *
+     * Use it for platform callbacks that may be re-entered by the platform itself while Compose
+     * is executing a guarded call.
+     */
+    fun runNonReentrantOrDispatch(task: () -> Unit) =
+        runNonReentrantOrDispatch(task, dispatchedTask = task)
 
-    fun performRecomposerFrameIfNeeded() {
-        if (isPerformingRecomposerFrame) return
-        isPerformingRecomposerFrame = true
-        try {
-            frameRecomposer.performFrame(displayLink.targetTimestamp.toNanoSeconds())
-        } finally {
-            isPerformingRecomposerFrame = false
-            if (pendingOutsideRecomposerFrameActions.isNotEmpty()) {
-                val actions = pendingOutsideRecomposerFrameActions.toList()
-                pendingOutsideRecomposerFrameActions.clear()
-                actions.forEach { it() }
+    /**
+     * Runs [task] non-reentrantly; if a guarded call is already in progress, runs
+     * [dispatchedTask] instead once the outermost guarded call finishes.
+     * Pass `null` as [dispatchedTask] to drop the nested call.
+     *
+     * Use it for platform callbacks that may be re-entered by the platform itself while Compose
+     * is executing a guarded call.
+     */
+    fun runNonReentrantOrDispatch(task: () -> Unit, dispatchedTask: (() -> Unit)?) {
+        if (reentrancyDepth == 0) {
+            reentrancyDepth++
+            try {
+                task()
+            } finally {
+                reentrancyDepth--
+            }
+            runDispatchedReentrantTasks()
+        } else if (dispatchedTask != null) {
+            dispatchedTasks.add {
+                reentrancyDepth++
+                try {
+                    dispatchedTask()
+                } finally {
+                    reentrancyDepth--
+                }
+                runDispatchedReentrantTasks()
             }
         }
     }
+
+    /**
+     * Marks a re-entrancy section unconditionally and runs [task], then runs the tasks
+     * dispatched by nested [runNonReentrantOrDispatch] calls.
+     *
+     * Use it only for platform entry points that are guaranteed to never be called from inside
+     * a guarded Compose call - such a call would be a bug, asserted by `reentrancyDepth == 0`.
+     */
+    fun <T> runWithReentrantGuard(task: () -> T): T {
+        var result: T
+        assert(reentrancyDepth == 0)
+        reentrancyDepth++
+        try {
+            result = task()
+        } finally {
+            reentrancyDepth--
+        }
+        runDispatchedReentrantTasks()
+        return result
+    }
+
+    private fun runDispatchedReentrantTasks() {
+        if (reentrancyDepth == 0 && dispatchedTasks.isNotEmpty()) {
+            val calls = dispatchedTasks.toList()
+            dispatchedTasks.clear()
+            calls.forEach { it() }
+        }
+    }
+
+    fun performRecomposerFrameIfNeeded() = runNonReentrantOrDispatch(task = {
+        frameRecomposer.performFrame(displayLink.targetTimestamp.toNanoSeconds())
+    }, dispatchedTask = null)
 
     @VisibleForTesting
     internal var ongoingActivitiesCount: Int = 0
@@ -283,7 +336,6 @@ private constructor(window: UIWindow, baseCoroutineContext: CoroutineContext = D
     }
 
     private var advancedFramesCount = FramesToAdvanceAfterInvalidation
-
     fun requestFrame() {
         advancedFramesCount = FramesToAdvanceAfterInvalidation
         if (isSceneInForeground) {
@@ -292,8 +344,10 @@ private constructor(window: UIWindow, baseCoroutineContext: CoroutineContext = D
     }
 
     @VisibleForTesting
-    val preferredFramesPerSecond: NSInteger
-        get() = displayLink.preferredFramesPerSecond
+    val preferredFramesPerSecond: NSInteger get() = displayLink.preferredFramesPerSecond
+
+    @VisibleForTesting
+    val isDisplayLinkPaused: Boolean get() = displayLink.paused
 
     @VisibleForTesting
     val currentTargetFrameDuration: NSTimeInterval
@@ -341,22 +395,17 @@ private constructor(window: UIWindow, baseCoroutineContext: CoroutineContext = D
     }
 }
 
-@OptIn(ExperimentalForeignApi::class)
 private val frameChoreographerAssociationKey: COpaquePointer = nativeHeap.alloc<IntVar>().ptr
 
-@OptIn(ExperimentalForeignApi::class)
 private var UIWindow.frameChoreographer: FrameChoreographer?
     get() = objc_getAssociatedObject(this, frameChoreographerAssociationKey) as? FrameChoreographer
     set(value) {
-        objc_setAssociatedObject(
-            this,
-            frameChoreographerAssociationKey,
-            value,
-            OBJC_ASSOCIATION_RETAIN,
-        )
+        objc_setAssociatedObject(this, frameChoreographerAssociationKey, value, OBJC_ASSOCIATION_RETAIN)
     }
 
-private class DisplayLinkProxy(private val callback: () -> Unit) : NSObject() {
+private class DisplayLinkProxy(
+    private val callback: () -> Unit
+) : NSObject() {
     @OptIn(BetaInteropApi::class)
     @ObjCAction
     fun handleDisplayLinkTick() {

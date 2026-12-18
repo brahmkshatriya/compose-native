@@ -27,7 +27,7 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
-import androidx.compose.runtime.collection.mutableVectorOf
+import androidx.collection.mutableObjectListOf
 import androidx.compose.ui.AndroidComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Rect
@@ -46,6 +46,11 @@ import java.util.concurrent.Executor
 import kotlin.math.roundToInt
 
 private const val DEBUG_CLASS = "TextInputServiceAndroid"
+
+/** Receives legacy editor focus changes from [TextInputServiceAndroid]. */
+internal fun interface LegacyEditorFocusListener {
+    fun onLegacyEditorFocusChanged()
+}
 
 /**
  * Provide Android specific input service with the Operating System.
@@ -85,6 +90,15 @@ internal class TextInputServiceAndroid(
      */
     private var editorHasFocus = false
 
+    /** Notified when a legacy editor gains focus ([startInput]) or loses it ([stopInput]). */
+    internal var legacyEditorFocusListener: LegacyEditorFocusListener? = null
+
+    /**
+     * True if [View.onCreateInputConnection] has already created an [InputConnection] for the
+     * current input session since the last [startInput] call.
+     */
+    private var inputConnectionCreatedForCurrentSession = false
+
     /**
      * The following three observers are set when the editable composable has initiated the input
      * session
@@ -119,7 +133,7 @@ internal class TextInputServiceAndroid(
      * [inputMethodManager]. The [TextInputCommand]s sent to this channel are processed by
      * [processInputCommands].
      */
-    private val textInputCommandQueue = mutableVectorOf<TextInputCommand>()
+    private val textInputCommandQueue = mutableObjectListOf<TextInputCommand>()
     private var frameCallback: Runnable? = null
     private var scheduledForImmediateDispatch = false
 
@@ -147,6 +161,7 @@ internal class TextInputServiceAndroid(
         if (!editorHasFocus) {
             return null
         }
+        onInputConnectionCreated()
 
         outAttrs.update(imeOptions, state)
         outAttrs.updateWithEmojiCompat()
@@ -204,6 +219,14 @@ internal class TextInputServiceAndroid(
             }
     }
 
+    /**
+     * Marks that [View.onCreateInputConnection] has created an [InputConnection] for the current
+     * input session.
+     */
+    internal fun onInputConnectionCreated() {
+        inputConnectionCreatedForCurrentSession = true
+    }
+
     /** Returns true if some editable component is focused. */
     fun isEditorFocused(): Boolean = editorHasFocus
 
@@ -218,10 +241,12 @@ internal class TextInputServiceAndroid(
         }
 
         editorHasFocus = true
+        inputConnectionCreatedForCurrentSession = false
         state = value
         this.imeOptions = imeOptions
         this.onEditCommand = onEditCommand
         this.onImeActionPerformed = onImeActionPerformed
+        legacyEditorFocusListener?.onLegacyEditorFocusChanged()
 
         // Don't actually send the command to the IME yet, it may be overruled by a subsequent call
         // to stopInput.
@@ -235,6 +260,7 @@ internal class TextInputServiceAndroid(
 
         // Don't set editorHasFocus or any of the other properties used to support the legacy text
         // input system.
+        inputConnectionCreatedForCurrentSession = false
 
         // Don't actually send the command to the IME yet, it may be overruled by a subsequent call
         // to stopInput.
@@ -244,10 +270,15 @@ internal class TextInputServiceAndroid(
     override fun stopInput() {
         if (DEBUG) Log.d(TAG, "$DEBUG_CLASS.stopInput")
 
+        val wasFocused = editorHasFocus
         editorHasFocus = false
+        inputConnectionCreatedForCurrentSession = false
         onEditCommand = {}
         onImeActionPerformed = {}
         focusedRect = null
+        if (wasFocused) {
+            legacyEditorFocusListener?.onLegacyEditorFocusChanged()
+        }
 
         // Don't actually send the command to the IME yet, it may be overruled by a subsequent call
         // to startInput.
@@ -390,7 +421,26 @@ internal class TextInputServiceAndroid(
         // If the keyboard visibility was changed before closing the connection, we need to
         // perform that operation before closing the connection so it doesn't no-op.
         if (startInput == true) {
-            restartInputImmediately()
+            @OptIn(ExperimentalComposeUiApi::class)
+            if (AndroidComposeUiFlags.isSkipRedundantRestartInputOnInitialFocusEnabled) {
+                // When this view first gains focus, calling InputMethodManager.isActive(view)
+                // triggers Android's InputMethodManager to check view focus and start input on
+                // this view. That synchronously invokes View.onCreateInputConnection() ->
+                // onInputConnectionCreated() before isActive() returns, setting
+                // inputConnectionCreatedForCurrentSession = true.
+                //
+                // When this view was already focused (for example, when focus moves from one
+                // Compose text field to another inside the same AndroidComposeView), isActive()
+                // does not create a new InputConnection, so inputConnectionCreatedForCurrentSession
+                // remains false and restartInputImmediately() is called below to start the new
+                // session.
+                inputMethodManager.isActive()
+                if (!inputConnectionCreatedForCurrentSession) {
+                    restartInputImmediately()
+                }
+            } else {
+                restartInputImmediately()
+            }
         }
         showKeyboard?.also(::setKeyboardVisibleImmediately)
         if (startInput == false) {
@@ -673,8 +723,8 @@ internal fun EditorInfo.update(imeOptions: ImeOptions, textFieldValue: TextField
         }
     }
 
-    this.initialSelStart = textFieldValue.selection.start
-    this.initialSelEnd = textFieldValue.selection.end
+    this.initialSelStart = textFieldValue.selection.min
+    this.initialSelEnd = textFieldValue.selection.max
 
     EditorInfoCompat.setInitialSurroundingText(this, textFieldValue.text)
 

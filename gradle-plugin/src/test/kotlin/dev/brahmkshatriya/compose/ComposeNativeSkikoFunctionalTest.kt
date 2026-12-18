@@ -139,8 +139,8 @@ class ComposeNativeSkikoFunctionalTest {
                 )
         // These dependency-only fixtures exercise Gradle's actual variant and version resolver.
         // They do not stand in for compiled Skiko artifacts or enter any production repository.
-        publishModule(repository, OFFICIAL_SKIKO_GROUP, "skiko", "0.156.0", upstreamVariants)
-        for (version in listOf("0.153.1", "0.156.1")) {
+        publishModule(repository, OFFICIAL_SKIKO_GROUP, "skiko", "0.158.0", upstreamVariants)
+        for (version in listOf("0.153.1", "0.158.0-alpha02")) {
             publishModule(repository, FORK_SKIKO_GROUP, "skiko", version, nativeVariants) { target
                 ->
                 """{"group":"$FORK_SKIKO_GROUP","module":"skiko-${target.lowercase()}","version":{"requires":"$version"}}"""
@@ -185,7 +185,7 @@ class ComposeNativeSkikoFunctionalTest {
                 @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
                 wasmJs()
                 sourceSets.commonMain.dependencies {
-                    implementation("$OFFICIAL_SKIKO_GROUP:skiko:0.156.0")
+                    implementation("$OFFICIAL_SKIKO_GROUP:skiko:0.158.0")
                 }
                 sourceSets.desktopNativeMain.dependencies {
                     implementation("example:legacy-wrapper:1.0")
@@ -215,7 +215,7 @@ class ComposeNativeSkikoFunctionalTest {
                 .withPluginClasspath()
                 .withArguments("verifySkiko", "--no-configuration-cache", "--max-workers=2")
                 .build()
-        val expectedVersion = explicitVersion ?: "0.156.1"
+        val expectedVersion = explicitVersion ?: "0.158.0-alpha02"
         for (target in DESKTOP_NATIVE_TARGETS) {
             val expectedModules =
                 listOf(
@@ -227,7 +227,7 @@ class ComposeNativeSkikoFunctionalTest {
             assertContains(result.output, "SELECTED ${target.sourceSetPrefix}=$expectedModules")
         }
         for (target in listOf("jvm", "iosArm64", "wasmJs")) {
-            assertContains(result.output, "SELECTED $target=$OFFICIAL_SKIKO_GROUP:skiko:0.156.0")
+            assertContains(result.output, "SELECTED $target=$OFFICIAL_SKIKO_GROUP:skiko:0.158.0")
         }
     }
 

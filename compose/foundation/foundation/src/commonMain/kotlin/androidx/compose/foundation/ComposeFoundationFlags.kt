@@ -166,17 +166,6 @@ public object ComposeFoundationFlags {
     public var isReverseLayoutNestedScrollConnectionInPagerFixEnabled: Boolean = true
 
     /**
-     * This flag controls whether [androidx.compose.foundation.pager.Pager]'s default nested scroll
-     * connection absorbs unconsumed main-axis deltas during non-gesture scrolls (such as
-     * accessibility actions) to prevent synthetic scrolls from accidentally dragging the parent
-     * Pager.
-     */
-    // TODO: Remove this flag once it has soaked (b/543033546)
-    @field:Suppress("MutableBareField")
-    @JvmField
-    public var isAbsorbNonGestureNestedScrollInPagerFixEnabled: Boolean = true
-
-    /**
      * This flag controls whether [androidx.compose.foundation.text.BasicTextField]'s formatted text
      * features are enabled.
      */
@@ -236,16 +225,6 @@ public object ComposeFoundationFlags {
     @field:Suppress("MutableBareField")
     @JvmField
     public var isMouseSelectionBetweenTextEnabled: Boolean = true
-
-    /**
-     * Disable minimum touch target expansion for inline links. Touch target expansion for
-     * multi-line links causes incorrect clicks on plain text on the same lines because it uses
-     * layout bounds (bounding box of multi-line path) instead of clipped shape.
-     */
-    // TODO: b/522377028
-    @field:Suppress("MutableBareField")
-    @JvmField
-    public var isLinkMinimumTouchTargetSizeZeroEnabled: Boolean = false
 
     /**
      * This flag controls the fix where draggable was ignoring and not consuming zero delta events.
@@ -373,6 +352,20 @@ public object ComposeFoundationFlags {
     @field:Suppress("MutableBareField")
     @JvmField
     public var isRoundedRectangleBorderRenderingFixEnabled: Boolean = true
+    /**
+     * Controls whether lazy layout item animations use the state-based enter and exit transition
+     * model.
+     *
+     * When enabled, [androidx.compose.foundation.lazy.layout.LazyLayoutItemAnimation] tracks
+     * transition states with an enum and uses
+     * [androidx.compose.foundation.lazy.layout.EnterExitFadeAnimation] to run
+     * [androidx.compose.animation.EnterTransition] and [androidx.compose.animation.ExitTransition]
+     * animations instead of boolean-based fade tracking.
+     */
+    // TODO: Remove this flag once it has soaked (b/570486457)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isLazyLayoutItemAnimationEnterExitTransitionsEnabled: Boolean = true
 
     /**
      * Whether to use an updated implementation to render borders in [border]. If disabled, the old
@@ -397,6 +390,81 @@ public object ComposeFoundationFlags {
     @field:Suppress("MutableBareField")
     @JvmField
     public var isBorderMatchesOutlineBoundsFixEnabled: Boolean = true
+
+    /**
+     * Controls whether the new [border] implementation uses a more efficient rendering path for
+     * generic shapes / outlines (such as when using a polygon shape). When this flag is true there
+     * may be minor antialiasing differences around the edges of the border.
+     *
+     * This flag has no effect on rectangular or rounded borders, or on Android API levels below 28.
+     */
+    // TODO: Remove this flag once it has soaked (b/580078347)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isBorderUsesGraphicsLayerForGenericShapesEnabled: Boolean = true
+
+    /**
+     * Controls whether [androidx.compose.foundation.text.BasicTextField] and
+     * [androidx.compose.foundation.text.BasicSecureTextField] use only
+     * [androidx.compose.foundation.text.input.OutputTransformation] internally for single-line line
+     * break replacement and glyph-based password obfuscation, rather than the legacy
+     * `CodepointTransformation`.
+     */
+    // TODO: Remove this flag once it has soaked and remove CodepointTransformation entirely
+    //  (b/568765731)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isBasicTextFieldOutputTransformationOnlyEnabled: Boolean = true
+
+    /**
+     * Whether to use Modifier.Node implementations for internal modifiers used by
+     * [androidx.compose.foundation.text.BasicTextField], text selection handles, and text selection
+     * magnifiers. If false, the legacy Modifier.composed implementations will be used instead.
+     */
+    // TODO: b/573996017
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isNewTextFieldModifierImplementationEnabled: Boolean = true
+
+    /**
+     * Controls whether performance optimizations for [androidx.compose.ui.text.LinkAnnotation] in
+     * [androidx.compose.foundation.text.BasicText] are enabled.
+     */
+    // TODO: Remove this flag once it has soaked (b/581556315)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isLinkPerformanceOptimizationEnabled: Boolean = true
+
+    /**
+     * When `true`, text in [androidx.compose.ui.layout.LookaheadScope] lays out once during the
+     * lookahead pass. Approach passes reuse that text layout, constrain the node size, and draw at
+     * the aligned offset.
+     */
+    // TODO: Remove this flag once it has soaked (b/546240090)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isTextLookaheadOptimizationEnabled: Boolean = false
+
+    /**
+     * Controls whether [androidx.compose.foundation.text.BasicTextField] validates the saved scroll
+     * orientation when restoring its internal scroller state. When enabled, restoring a scroller
+     * position whose orientation does not match the current single-line configuration falls back to
+     * a fresh scroller instead of throwing [IllegalArgumentException].
+     */
+    // TODO: Remove this flag once it has soaked (b/587839174)
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isTextFieldScrollerOrientationRestoreFixEnabled: Boolean = true
+
+    /**
+     * Controls whether bring-into-view requests in lazy layouts account for main-axis
+     * `contentPadding` when scrolling items into view. When disabled, bring-into-view only accounts
+     * for sticky header insets and ignores `contentPadding`.
+     */
+    // TODO: b/590395235
+    @field:Suppress("MutableBareField")
+    @JvmField
+    public var isLazyLayoutBringIntoViewContentPaddingEnabled: Boolean = false
 }
 
 /** The initial value of [ComposeFoundationFlags.isNewContextMenuEnabled] */

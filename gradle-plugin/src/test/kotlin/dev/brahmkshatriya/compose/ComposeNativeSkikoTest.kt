@@ -12,15 +12,19 @@ class ComposeNativeSkikoTest {
             for (module in
                 listOf(
                     "skiko",
+                    "skiko-ganesh",
+                    "skiko-platform",
                     "skiko-linuxx64",
                     "skiko-linuxarm64",
                     "skiko-mingwx64",
                     "skiko-macosx64",
                     "skiko-macosarm64",
+                    "skiko-ganesh-linuxx64",
+                    "skiko-platform-linuxx64",
                 )) {
                 assertEquals(
-                    "$FORK_SKIKO_GROUP:$module:0.156.1",
-                    nativeSkikoCoordinateFor(group, module, "0.156.1"),
+                    "$FORK_SKIKO_GROUP:$module:0.158.0-alpha02",
+                    nativeSkikoCoordinateFor(group, module, "0.158.0-alpha02"),
                 )
             }
             for (module in
@@ -30,10 +34,10 @@ class ComposeNativeSkikoTest {
                     "skiko-iosarm64",
                     "skiko-wasm-js",
                 )) {
-                assertNull(nativeSkikoCoordinateFor(group, module, "0.156.1"))
+                assertNull(nativeSkikoCoordinateFor(group, module, "0.158.0-alpha02"))
             }
         }
-        assertNull(nativeSkikoCoordinateFor("example", "skiko", "0.156.1"))
+        assertNull(nativeSkikoCoordinateFor("example", "skiko", "0.158.0-alpha02"))
     }
 
     @Test
@@ -41,7 +45,7 @@ class ComposeNativeSkikoTest {
         val project = ProjectBuilder.builder().build()
         val desktopNative = project.configurations.create("desktopNativeMainImplementation")
 
-        assertEquals("0.156.1", project.nativeSkikoPublicationVersion())
+        assertEquals("0.158.0-alpha02", project.nativeSkikoPublicationVersion())
 
         desktopNative.dependencies.add(
             project.dependencies.create("dev.brahmkshatriya.skiko:skiko:0.151.6")
@@ -83,8 +87,8 @@ class ComposeNativeSkikoTest {
         val metadata =
             """{"dependencies":[{"group":"dev.brahmkshatriya.skiko","module":"skiko","version":{"strictly":"0.153.1"}}]}"""
         assertEquals(
-            metadata.replace("0.153.1", "0.156.1"),
-            rewriteNativeSkikoPublicationMetadata(metadata, "0.156.1"),
+            metadata.replace("0.153.1", "0.158.0-alpha02"),
+            rewriteNativeSkikoPublicationMetadata(metadata, "0.158.0-alpha02"),
         )
     }
 

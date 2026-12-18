@@ -77,6 +77,7 @@ internal fun measureLazyList(
     graphicsContext: GraphicsContext,
     stickyItemsPlacement: StickyItemsPlacement?,
     shouldRunItemAnimation: Boolean,
+    layoutDirection: LayoutDirection,
     layout: (Int, Int, Placeable.PlacementScope.() -> Unit) -> MeasureResult,
     prefetchState: LazyLayoutPrefetchState?,
     @Suppress("DEPRECATION") prefetchStrategy: LazyListPrefetchStrategy?,
@@ -104,6 +105,8 @@ internal fun measureLazyList(
             coroutineScope = coroutineScope,
             graphicsContext = graphicsContext,
             shouldRunItemAnimation = true,
+            reverseLayout = reverseLayout,
+            layoutDirection = layoutDirection,
         )
 
         if (!isLookingAhead) {
@@ -393,6 +396,8 @@ internal fun measureLazyList(
             layoutMaxOffset = currentMainAxisOffset,
             graphicsContext = graphicsContext,
             shouldRunItemAnimation = shouldRunItemAnimation,
+            layoutDirection = layoutDirection,
+            reverseLayout = reverseLayout,
         )
 
         if (!isLookingAhead) {

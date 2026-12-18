@@ -51,13 +51,18 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toDpRect
+import androidx.compose.ui.uikit.utils.CMPLayoutRegion
+import androidx.compose.ui.uikit.utils.CMPLayoutRegionAdaptivityAxisVertical
 import androidx.compose.ui.viewinterop.UIKitView
 import androidx.compose.ui.window.ComposeUIView
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import platform.UIKit.UIColor
+import platform.UIKit.UIEdgeInsets
+import platform.UIKit.UIView
 import platform.UIKit.UIInterfaceOrientationLandscapeLeft
 import platform.UIKit.UIInterfaceOrientationLandscapeRight
 import platform.UIKit.UIInterfaceOrientationPortrait
@@ -72,10 +77,17 @@ class WindowInsetsPaddingTest {
             val focusRequester = remember { FocusRequester() }
             Column(modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Spacer(modifier = Modifier.weight(1f))
-                TextField("", {}, Modifier.focusRequester(focusRequester))
+                @Suppress("DEPRECATION")
+                TextField(
+                    "",
+                    {},
+                    Modifier.focusRequester(focusRequester)
+                )
                 compositionCount++
             }
-            LaunchedEffect(Unit) { focusRequester.requestFocus() }
+            LaunchedEffect(Unit) {
+                focusRequester.requestFocus()
+            }
         }
 
         assertEquals(1, compositionCount)
@@ -83,105 +95,103 @@ class WindowInsetsPaddingTest {
 
     @OptIn(ExperimentalForeignApi::class)
     @Test
-    fun testDisplayCutoutPadding_InterfaceOrientationLandscapeLeft() =
-        runUIKitInstrumentedTest(
-            ignoreIf = UIKitInstrumentedTest.isRunningOnIPad,
-            ignoreNotes = "Run for iPhone only",
-        ) {
-            var boxRect = DpRectZero()
+    fun testDisplayCutoutPadding_InterfaceOrientationLandscapeLeft() = runUIKitInstrumentedTest(
+        ignoreIf = UIKitInstrumentedTest.isRunningOnIPad,
+        ignoreNotes = "Run for iPhone only"
+    ) {
+        var boxRect = DpRectZero()
 
-            setContent(interfaceOrientation = UIInterfaceOrientationLandscapeLeft) {
-                Box(
-                    Modifier.fillMaxSize()
-                        .windowInsetsPadding(WindowInsets.displayCutout)
-                        .background(Color.Red)
-                        .onGloballyPositioned({ boxRect = it.boundsInWindow().toDpRect(density) })
-                ) {
-                    Text("TEXT")
-                }
+        setContent(interfaceOrientation = UIInterfaceOrientationLandscapeLeft) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .background(Color.Red)
+                    .onGloballyPositioned { boxRect = it.boundsInWindow().toDpRect(density) }
+            ) {
+                Text("TEXT")
             }
-
-            assertEquals(
-                DpRect(
-                    DpOffset.Zero,
-                    DpSize(
-                        screenSize.width -
-                            viewController.view.safeAreaInsets.useContents { right }.dp,
-                        screenSize.height,
-                    ),
-                ),
-                boxRect,
-            )
         }
+
+        assertEquals(
+            DpRect(
+                DpOffset.Zero,
+                DpSize(
+                    screenSize.width - viewController.view.safeAreaLayoutRegionInsets.useContents { right }.dp,
+                    screenSize.height
+                )
+            ),
+            boxRect
+        )
+    }
 
     @OptIn(ExperimentalForeignApi::class)
     @Test
-    fun testDisplayCutoutPadding_InterfaceOrientationLandscapeRight() =
-        runUIKitInstrumentedTest(
-            ignoreIf = UIKitInstrumentedTest.isRunningOnIPad,
-            ignoreNotes = "Run for iPhone only",
-        ) {
-            var boxRect = DpRectZero()
+    fun testDisplayCutoutPadding_InterfaceOrientationLandscapeRight() = runUIKitInstrumentedTest(
+        ignoreIf = UIKitInstrumentedTest.isRunningOnIPad,
+        ignoreNotes = "Run for iPhone only"
+    ) {
+        var boxRect = DpRectZero()
 
-            setContent(interfaceOrientation = UIInterfaceOrientationLandscapeRight) {
-                Box(
-                    Modifier.fillMaxSize()
-                        .windowInsetsPadding(WindowInsets.displayCutout)
-                        .background(Color.Red)
-                        .onGloballyPositioned({ boxRect = it.boundsInWindow().toDpRect(density) })
-                ) {
-                    Text("TEXT")
-                }
+        setContent(interfaceOrientation = UIInterfaceOrientationLandscapeRight) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .background(Color.Red)
+                    .onGloballyPositioned { boxRect = it.boundsInWindow().toDpRect(density) }
+            ) {
+                Text("TEXT")
             }
-
-            assertEquals(
-                DpRect(
-                    left = viewController.view.safeAreaInsets.useContents { left }.dp,
-                    top = 0.dp,
-                    right = screenSize.width,
-                    bottom = screenSize.height,
-                ),
-                boxRect,
-            )
         }
+
+        assertEquals(
+            DpRect(
+                left = viewController.view.safeAreaLayoutRegionInsets.useContents { left }.dp,
+                top = 0.dp,
+                right = screenSize.width,
+                bottom = screenSize.height
+            ),
+            boxRect
+        )
+    }
 
     @OptIn(ExperimentalForeignApi::class)
     @Test
-    fun testDisplayCutoutPadding_iPad() =
-        runUIKitInstrumentedTest(
-            ignoreIf = UIKitInstrumentedTest.iPadOrientationChangesNotSupported,
-            ignoreNotes = "Run for iPad only",
-            params =
-                listOf(
-                    UIInterfaceOrientationPortrait,
-                    UIInterfaceOrientationLandscapeRight,
-                    UIInterfaceOrientationLandscapeLeft,
-                    UIInterfaceOrientationPortraitUpsideDown,
-                ),
-        ) { interfaceOrientation ->
-            var boxRect = DpRectZero()
+    fun testDisplayCutoutPadding_iPad() = runUIKitInstrumentedTest(
+        ignoreIf = UIKitInstrumentedTest.iPadOrientationChangesNotSupported,
+        ignoreNotes = "Run for iPad only",
+        params = listOf(
+            UIInterfaceOrientationPortrait,
+            UIInterfaceOrientationLandscapeRight,
+            UIInterfaceOrientationLandscapeLeft,
+            UIInterfaceOrientationPortraitUpsideDown
+        ),
+    ) { interfaceOrientation ->
+        var boxRect = DpRectZero()
 
-            setContent(interfaceOrientation = interfaceOrientation) {
-                Box(
-                    Modifier.fillMaxSize()
-                        .windowInsetsPadding(WindowInsets.displayCutout)
-                        .background(Color.Red)
-                        .onGloballyPositioned({ boxRect = it.boundsInWindow().toDpRect(density) })
-                ) {
-                    Text("TEXT")
-                }
+        setContent(interfaceOrientation = interfaceOrientation) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .background(Color.Red)
+                    .onGloballyPositioned { boxRect = it.boundsInWindow().toDpRect(density) }
+            ) {
+                Text("TEXT")
             }
-
-            assertEquals(
-                DpRect(
-                    left = 0.dp,
-                    top = viewController.view.safeAreaInsets.useContents { top }.dp,
-                    right = screenSize.width,
-                    bottom = screenSize.height,
-                ),
-                boxRect,
-            )
         }
+
+        assertEquals(
+            DpRect(
+                left = 0.dp,
+                top = viewController.view.safeAreaLayoutRegionInsets.useContents { top }.dp,
+                right = screenSize.width,
+                bottom = screenSize.height
+            ),
+            boxRect
+        )
+    }
 
     @Test
     fun testContentNotRecomposedWhenContainerRecomposed() = runUIKitInstrumentedTest {
@@ -211,29 +221,27 @@ class WindowInsetsPaddingTest {
         setContent {
             Box(modifier = Modifier.background(Color.Red).fillMaxSize()) {
                 Box(
-                    modifier =
-                        Modifier.align(Alignment.Center)
-                            .background(Color.Blue)
-                            .size(200.dp, 200.dp)
-                            .onGloballyPositioned {
-                                outerBoxRect = it.boundsInWindow().toDpRect(density)
-                            }
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .background(Color.Blue)
+                        .size(200.dp, 200.dp)
+                        .onGloballyPositioned {
+                            outerBoxRect = it.boundsInWindow().toDpRect(density)
+                        },
                 ) {
-                    Box(
-                        modifier =
-                            Modifier.windowInsetsPadding(WindowInsets.statusBars)
-                                .background(Color.Green)
-                                .fillMaxSize()
-                                .onGloballyPositioned {
-                                    innerBoxRect = it.boundsInWindow().toDpRect(density)
-                                }
+                    Box(modifier = Modifier
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .background(Color.Green)
+                        .fillMaxSize()
+                        .onGloballyPositioned {
+                            innerBoxRect = it.boundsInWindow().toDpRect(density)
+                        }
                     )
                 }
             }
         }
 
-        // WindowInsets.statusBars should only represent the insets at the top in portrait
-        // orientation
+        // WindowInsets.statusBars should only represent the insets at the top in portrait orientation
         val topSafeAreaInsetsDp = viewController.view.safeAreaInsets.useContents { top }.dp
 
         assertEquals(
@@ -241,67 +249,71 @@ class WindowInsetsPaddingTest {
                 left = outerBoxRect.left,
                 top = outerBoxRect.top + topSafeAreaInsetsDp,
                 right = outerBoxRect.right,
-                bottom = outerBoxRect.bottom,
+                bottom = outerBoxRect.bottom
             ),
-            innerBoxRect,
+            innerBoxRect
         )
     }
 
     @OptIn(ExperimentalForeignApi::class)
     @Test
-    fun testWindowInsetsPaddingAppliedToNonFullscreenComposeUIViewContent() =
-        runUIKitInstrumentedTest {
-            var innerBoxRect = DpRectZero()
-            var outerBoxRect = DpRectZero()
+    fun testWindowInsetsPaddingAppliedToNonFullscreenComposeUIViewContent() = runUIKitInstrumentedTest {
+        var innerBoxRect = DpRectZero()
+        var outerBoxRect = DpRectZero()
 
-            setContent {
-                Box(modifier = Modifier.background(Color.Red).fillMaxSize()) {
-                    UIKitView(
-                        factory = {
-                            ComposeUIView(
-                                    configure = {
-                                        enforceStrictPlistSanityCheck = false
-                                        opaque = false
-                                    }
-                                ) {
-                                    Box(
-                                        modifier =
-                                            Modifier.windowInsetsPadding(WindowInsets.statusBars)
-                                                .background(Color.Green)
-                                                .fillMaxSize()
-                                                .onGloballyPositioned {
-                                                    innerBoxRect =
-                                                        it.boundsInWindow().toDpRect(density)
-                                                }
-                                    )
-                                }
-                                .apply { backgroundColor = UIColor.blueColor }
-                        },
-                        modifier =
-                            Modifier.align(Alignment.Center)
-                                .size(200.dp, 200.dp)
+        setContent {
+            Box(modifier = Modifier.background(Color.Red).fillMaxSize()) {
+                UIKitView(
+                    factory = {
+                        ComposeUIView(
+                            configure = {
+                                enforceStrictPlistSanityCheck = false
+                                opaque = false
+                            }
+                        ) {
+                            Box(modifier = Modifier
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .background(Color.Green)
+                                .fillMaxSize()
                                 .onGloballyPositioned {
-                                    outerBoxRect = it.boundsInWindow().toDpRect(density)
-                                },
-                    )
-                }
+                                    innerBoxRect = it.boundsInWindow().toDpRect(density)
+                                }
+                            )
+                        }.apply {
+                            backgroundColor = UIColor.blueColor
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(200.dp, 200.dp)
+                        .onGloballyPositioned {
+                            outerBoxRect = it.boundsInWindow().toDpRect(density)
+                        }
+                )
             }
-
-            // WindowInsets.statusBars should only represent the insets at the top in portrait
-            // orientation
-            val topSafeAreaInsetsDp = viewController.view.safeAreaInsets.useContents { top }.dp
-
-            assertEquals(
-                DpRect(
-                    left = outerBoxRect.left,
-                    top = outerBoxRect.top + topSafeAreaInsetsDp,
-                    right = outerBoxRect.right,
-                    bottom = outerBoxRect.bottom,
-                ),
-                innerBoxRect,
-            )
         }
+
+        // WindowInsets.statusBars should only represent the insets at the top in portrait orientation
+        val topSafeAreaInsetsDp = viewController.view.safeAreaInsets.useContents { top }.dp
+
+        assertEquals(
+            DpRect(
+                left = outerBoxRect.left,
+                top = outerBoxRect.top + topSafeAreaInsetsDp,
+                right = outerBoxRect.right,
+                bottom = outerBoxRect.bottom
+            ),
+            innerBoxRect
+        )
+    }
 }
+
+@OptIn(ExperimentalForeignApi::class)
+private val UIView.safeAreaLayoutRegionInsets: CValue<UIEdgeInsets>
+    get() = CMPLayoutRegion
+        .safeAreaWithCornerAdaptation(CMPLayoutRegionAdaptivityAxisVertical)
+        .edgeInsetsInView(this)
+
 
 @Composable
 private fun InnerContent(modifier: Modifier, state: MutableState<Boolean>) {

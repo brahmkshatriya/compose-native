@@ -218,7 +218,7 @@ private fun Project.configureComposeNativeSkikoResolution() {
     val nativeSkikoGroup =
         providers.gradleProperty("compose.native.skiko.group").orElse("dev.brahmkshatriya.skiko")
     val nativeSkikoVersion =
-        providers.gradleProperty("compose.native.skiko.version").orElse("0.156.1")
+        providers.gradleProperty("compose.native.skiko.version").orElse("0.158.0-alpha02")
 
     val desktopNativeRequested =
         ComposeProperties(this).targetPlatforms.any { platform ->
@@ -245,14 +245,18 @@ private fun Project.configureComposeNativeSkikoResolution() {
             return@configureEach
         }
         configuration.resolutionStrategy.dependencySubstitution { substitutions ->
-            substitutions
-                .substitute(substitutions.module("org.jetbrains.skiko:skiko"))
-                .using(
-                    substitutions.module(
-                        "${nativeSkikoGroup.get()}:skiko:${nativeSkikoVersion.get()}"
+            val resolvedNativeGroup = nativeSkikoGroup.get()
+            val resolvedNativeVersion = nativeSkikoVersion.get()
+            for (module in listOf("skiko", "skiko-ganesh", "skiko-platform")) {
+                substitutions
+                    .substitute(substitutions.module("org.jetbrains.skiko:$module"))
+                    .using(
+                        substitutions.module(
+                            "$resolvedNativeGroup:$module:$resolvedNativeVersion"
+                        )
                     )
-                )
-                .because("Use Compose Native Skiko only for desktop Kotlin/Native")
+                    .because("Use Compose Native Skiko only for desktop Kotlin/Native")
+            }
         }
     }
 }

@@ -8,10 +8,10 @@ Consumers explicitly choose the fork coordinates and versions in their dependenc
 | Role | Version |
 | --- | --- |
 | Fork artifacts | release tag (`VERSION`) |
-| JetBrains Compose upstream | `1.13.0` |
-| Maven Central Material 3 upstream | `1.13.0` |
-| Official Skiko (JVM/web/iOS) | `0.156.1` |
-| Native Skiko fork | `0.156.1` |
+| JetBrains Compose upstream | `1.14.0-alpha01` |
+| Maven Central Material 3 upstream | `1.14.0-alpha01` |
+| Official Skiko (JVM/web/iOS) | `0.158.0` |
+| Native Skiko fork | `0.158.0-alpha02` |
 | Kotlin | `2.4.20` |
 
 The release version comes from the Git tag and is passed into every publication job. Repository
@@ -20,7 +20,7 @@ a version-bump commit. Upstream compatibility pins live in `gradle.properties`; 
 pinned separately because it has an independent release train. Keep the Gradle plugin's native
 Skiko fallback synchronized with `compose.native.skiko.version`.
 
-Native Skiko `0.156.1` is published to Maven Central for all five desktop Native targets.
+Native Skiko `0.158.0-alpha02` is published to Maven Central for all five desktop Native targets.
 Official Skiko `0.156.1` currently resolves from JetBrains' development repository,
 which this source build already includes. Consumers of locally published Compose artifacts
 should include the same repository for official Skiko:

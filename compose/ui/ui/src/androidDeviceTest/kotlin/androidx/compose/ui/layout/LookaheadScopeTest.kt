@@ -19,6 +19,8 @@
 package androidx.compose.ui.layout
 
 import androidx.activity.ComponentActivity
+import androidx.collection.MutableObjectList
+import androidx.collection.mutableObjectListOf
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
@@ -82,8 +84,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collection.MutableVector
-import androidx.compose.runtime.collection.mutableVectorOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
@@ -91,7 +91,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -390,27 +389,7 @@ class LookaheadScopeTest {
         }
     }
 
-    private fun Modifier.animateSize(): Modifier = composed {
-        var anim: Animatable<IntSize, AnimationVector2D>? by remember { mutableStateOf(null) }
-        val scope = rememberCoroutineScope()
-        this.approachLayout({ lookaheadSize ->
-            val animation = anim ?: Animatable(lookaheadSize, IntSize.VectorConverter)
-            anim = animation
-            animation.targetValue != lookaheadSize || animation.isRunning
-        }) { measurable, _ ->
-            anim =
-                anim?.apply {
-                    scope.launch {
-                        if (lookaheadSize != targetValue) {
-                            animateTo(lookaheadSize, tween(200))
-                        }
-                    }
-                } ?: Animatable(lookaheadSize, IntSize.VectorConverter)
-            val (width, height) = anim!!.value
-            val placeable = measurable.measure(Constraints.fixed(width, height))
-            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-        }
-    }
+    private fun Modifier.animateSize(): Modifier = this then AnimateSizeElement
 
     @Test
     fun nestedLookaheadScopeTest() {
@@ -2015,7 +1994,7 @@ class LookaheadScopeTest {
         rule.setContent {
             LookaheadScope {
                 SubcomposeLayout {
-                    val placeables = mutableVectorOf<Placeable>()
+                    val placeables = mutableObjectListOf<Placeable>()
                     repeat(3) {
                         subcompose(it) {
                                 Box(
@@ -4046,10 +4025,10 @@ class LookaheadScopeTest {
     private fun assertSameLayoutWithAndWithoutLookahead(
         content: @Composable (modifier: Modifier) -> Unit
     ) {
-        val controlGroupSizes = mutableVectorOf<IntSize>()
-        val controlGroupPositions = mutableVectorOf<Offset>()
-        val sizes = mutableVectorOf<IntSize>()
-        val positions = mutableVectorOf<Offset>()
+        val controlGroupSizes = mutableObjectListOf<IntSize>()
+        val controlGroupPositions = mutableObjectListOf<Offset>()
+        val sizes = mutableObjectListOf<IntSize>()
+        val positions = mutableObjectListOf<Offset>()
         var enableControlGroup by mutableStateOf(true)
         rule.setContent {
             if (enableControlGroup) {
@@ -4160,15 +4139,15 @@ class LookaheadScopeTest {
     }
 
     private fun Modifier.trackSizeAndPosition(
-        sizes: MutableVector<IntSize>,
-        positions: MutableVector<Offset>,
+        sizes: MutableObjectList<IntSize>,
+        positions: MutableObjectList<Offset>,
     ) =
         this.onGloballyPositioned {
             positions.add(it.positionInRoot())
             sizes.add(it.size)
         }
 
-    private fun <T> MutableVector<T>.debugPrint(tag: String) {
+    private fun <T> MutableObjectList<T>.debugPrint(tag: String) {
         print("$tag: [")
         forEach { print("$it, ") }
         print("]")
@@ -4218,3 +4197,35 @@ private data class TestIntermediateElement(var intermediateNode: TestApproachLay
 }
 
 abstract class TestApproachLayoutModifierNode : Modifier.Node(), ApproachLayoutModifierNode
+
+private data object AnimateSizeElement : ModifierNodeElement<AnimateSizeNode>() {
+    override fun create(): AnimateSizeNode = AnimateSizeNode()
+
+    override fun update(node: AnimateSizeNode) {}
+}
+
+private class AnimateSizeNode : Modifier.Node(), ApproachLayoutModifierNode {
+    private var anim: Animatable<IntSize, AnimationVector2D>? = null
+
+    override fun isMeasurementApproachInProgress(lookaheadSize: IntSize): Boolean {
+        val animation = anim ?: Animatable(lookaheadSize, IntSize.VectorConverter)
+        anim = animation
+        return animation.targetValue != lookaheadSize || animation.isRunning
+    }
+
+    override fun ApproachMeasureScope.approachMeasure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val animation =
+            anim?.apply {
+                if (lookaheadSize != targetValue) {
+                    coroutineScope.launch { animateTo(lookaheadSize, tween(200)) }
+                }
+            } ?: Animatable(lookaheadSize, IntSize.VectorConverter)
+        anim = animation
+        val (width, height) = animation.value
+        val placeable = measurable.measure(Constraints.fixed(width, height))
+        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+}

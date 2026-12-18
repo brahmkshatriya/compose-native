@@ -18,12 +18,12 @@ package androidx.compose.foundation.text.selection
 
 import androidx.compose.foundation.contextmenu.ContextMenuItemLabels
 import androidx.compose.foundation.contextmenu.ContextMenuItemState
+import androidx.compose.foundation.contextmenu.LookUpItemOverrideRule
 import androidx.compose.foundation.contextmenu.ProcessTextItemOverrideRule
 import androidx.compose.foundation.contextmenu.assertContextMenuItem
 import androidx.compose.foundation.contextmenu.assertContextMenuItems
 import androidx.compose.foundation.contextmenu.clickOffPopup
 import androidx.compose.foundation.contextmenu.contextMenuItemInteraction
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.PlatformSelectionBehaviorsRule
 import androidx.compose.foundation.text.contextmenu.ProcessTextApi23Impl
@@ -75,6 +75,8 @@ open class SelectionContainerContextMenuTest {
         )
 
     @get:Rule val platformSelectionBehaviorsRule = PlatformSelectionBehaviorsRule()
+
+    @get:Rule val lookUpRule = LookUpItemOverrideRule()
 
     private val textTag = "text"
     private val defaultText = "Text Text Text"

@@ -18,12 +18,14 @@ package androidx.compose.material3
 
 import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.ShortNavigationBarDefaults.containerColor
 import androidx.compose.material3.internal.systemBarsForVisualComponents
 import androidx.compose.material3.tokens.NavigationBarHorizontalItemTokens
 import androidx.compose.material3.tokens.NavigationBarTokens
@@ -98,6 +100,25 @@ public fun ShortNavigationBar(
     contentColor: Color = ShortNavigationBarDefaults.contentColor,
     windowInsets: WindowInsets = ShortNavigationBarDefaults.windowInsets,
     arrangement: ShortNavigationBarArrangement = ShortNavigationBarDefaults.arrangement,
+    content: @Composable () -> Unit,
+) {
+    ShortNavigationBarImpl(
+        modifier = modifier,
+        containerColor = containerColor,
+        contentColor = contentColor,
+        windowInsets = windowInsets,
+        arrangement = arrangement,
+        content = content,
+    )
+}
+
+@Composable
+private fun ShortNavigationBarImpl(
+    modifier: Modifier = Modifier,
+    containerColor: Color,
+    contentColor: Color,
+    windowInsets: WindowInsets,
+    arrangement: ShortNavigationBarArrangement,
     content: @Composable () -> Unit,
 ) {
     Surface(color = containerColor, contentColor = contentColor, modifier = modifier) {
@@ -221,15 +242,24 @@ public fun ShortNavigationBarItem(
         selected = selected,
         onClick = onClick,
         icon = icon,
-        labelTextStyle = NavigationBarTokens.LabelTextFont.value,
+        labelTextStyle =
+            if (isIconPositionTop) {
+                NavigationBarVerticalItemTokens.LabelTextFont.value
+            } else {
+                NavigationBarHorizontalItemTokens.LabelTextFont.value
+            },
         indicatorShape = NavigationBarTokens.ItemActiveIndicatorShape.value,
         indicatorWidth = NavigationBarVerticalItemTokens.ActiveIndicatorWidth,
-        indicatorHorizontalPadding = indicatorHorizontalPadding,
-        indicatorVerticalPadding = indicatorVerticalPadding,
+        indicatorPadding = PaddingValues(indicatorHorizontalPadding, indicatorVerticalPadding),
         indicatorToLabelVerticalPadding = TopIconIndicatorToLabelPadding,
         startIconToLabelHorizontalPadding = StartIconToLabelPadding,
-        topIconItemVerticalPadding = TopIconItemVerticalPadding,
-        colors = colors,
+        topIconItemPadding =
+            if (label != null) PaddingValues(vertical = TopIconItemVerticalPadding)
+            else PaddingValues(0.dp),
+        startIconItemPadding = PaddingValues(0.dp),
+        textColor = colors.textColor(selected, enabled, isIconPositionTop),
+        iconColor = colors.iconColor(selected, enabled),
+        indicatorColor = colors.selectedIndicatorColor,
         modifier = modifier,
         enabled = enabled,
         label = label,
@@ -500,16 +530,13 @@ internal val TopIconItemVerticalPadding
     get() = NavigationBarVerticalItemTokens.ContainerBetweenSpace
 /*@VisibleForTesting*/
 internal val TopIconIndicatorVerticalPadding =
-    (NavigationBarVerticalItemTokens.ActiveIndicatorHeight -
-        NavigationBarVerticalItemTokens.IconSize) / 2
+    (NavigationBarVerticalItemTokens.ActiveIndicatorHeight - NavigationBarTokens.ItemIconSize) / 2
 /*@VisibleForTesting*/
 internal val TopIconIndicatorHorizontalPadding =
-    (NavigationBarVerticalItemTokens.ActiveIndicatorWidth -
-        NavigationBarVerticalItemTokens.IconSize) / 2
+    (NavigationBarVerticalItemTokens.ActiveIndicatorWidth - NavigationBarTokens.ItemIconSize) / 2
 /*@VisibleForTesting*/
 internal val StartIconIndicatorVerticalPadding =
-    (NavigationBarHorizontalItemTokens.ActiveIndicatorHeight -
-        NavigationBarHorizontalItemTokens.IconSize) / 2
+    (NavigationBarHorizontalItemTokens.ActiveIndicatorHeight - NavigationBarTokens.ItemIconSize) / 2
 /*@VisibleForTesting*/
 internal val TopIconIndicatorToLabelPadding: Dp
     get() = 4.dp

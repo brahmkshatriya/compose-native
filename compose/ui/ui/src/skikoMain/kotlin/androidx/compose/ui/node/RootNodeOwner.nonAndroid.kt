@@ -25,6 +25,7 @@ import androidx.compose.runtime.retain.ForgetfulRetainedValuesStore
 import androidx.compose.runtime.retain.RetainedValuesStore
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ExperimentalMediaQueryApi
 import androidx.compose.ui.InternalComposeUiApi
@@ -352,11 +353,28 @@ internal class RootNodeOwner(
                 event.pointers.fastAll { isInBounds(it.position) }
         val result =
             pointerInputEventProcessor.process(
-                event,
-                IdentityPositionCalculator,
+                pointerEvent = event.adjust(isInBounds),
+                positionCalculator = IdentityPositionCalculator,
                 isInBounds = isInBounds,
             )
         return PointerEventResult(value = result.value)
+    }
+
+    private fun PointerInputEvent.adjust(isInBounds: Boolean): PointerInputEvent {
+        // The pointer input processor hit-tests hover events even when they're out of bounds, and
+        // a node hit this way receives the event with its type unchanged. For Enter and Exit that
+        // would be an Enter without a matching Exit, or an Exit without a preceding Enter; for
+        // example, when the pointer leaves the window over a node that extends beyond it.
+        // Send such events as Move instead: the nodes the pointer was in still receive Exit,
+        // because the processor converts Move to Exit for them when the event is out of bounds.
+        return if (
+            !isInBounds &&
+                (eventType == PointerEventType.Enter || eventType == PointerEventType.Exit)
+        ) {
+            copy(eventType = PointerEventType.Move)
+        } else {
+            this
+        }
     }
 
     fun onKeyEvent(keyEvent: KeyEvent): Boolean {
@@ -589,8 +607,13 @@ internal class RootNodeOwner(
             get() = platformContext.taskDispatchers
 
         @ExperimentalMediaQueryApi
-        override val uiMediaScope: UiMediaScope
-            get() = platformContext.mediaScope
+        override val uiMediaScope: UiMediaScope?
+            get() =
+                if (!ComposeUiFlags.isMediaQueryIntegrationEnabled) {
+                    platformContext.mediaScope
+                } else {
+                    null
+                }
 
         override val retainedValuesStore: RetainedValuesStore
             get() = ForgetfulRetainedValuesStore
@@ -754,7 +777,9 @@ internal class RootNodeOwner(
             )
         }
 
-        override fun onLayoutNodeDeactivated(layoutNode: LayoutNode) {}
+        override fun onLayoutNodeDeactivated(layoutNode: LayoutNode) {
+            measureAndLayoutDelegate.onNodeDeactivated(layoutNode)
+        }
 
         override fun onPreLayoutNodeReused(layoutNode: LayoutNode, oldSemanticsId: Int) {
             // Keep the mapping up to date when the semanticsId changes

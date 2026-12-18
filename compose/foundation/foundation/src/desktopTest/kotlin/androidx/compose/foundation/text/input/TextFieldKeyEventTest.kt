@@ -17,7 +17,6 @@
 package androidx.compose.foundation.text.input
 
 import androidx.compose.foundation.assertThat
-import androidx.compose.foundation.internal.readText
 import androidx.compose.foundation.internal.toClipEntry
 import androidx.compose.foundation.isEqualTo
 import androidx.compose.foundation.text.BasicTextField
@@ -709,6 +708,7 @@ internal class FakeClipboard(private var clipEntry: ClipEntry?) : Clipboard {
         this@FakeClipboard.clipEntry = clipEntry
     }
 
+    @Deprecated("Use platform-specific extension to get platform reference")
     override val nativeClipboard: NativeClipboard
         get() {
             throw UnsupportedOperationException("Native Clipboard isn't needed in tests")

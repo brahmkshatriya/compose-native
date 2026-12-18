@@ -16,7 +16,6 @@
 
 package androidx.compose.ui.input.pointer.util
 
-import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -30,6 +29,9 @@ import kotlin.math.sqrt
 
 private const val AssumePointerMoveStoppedMilliseconds: Int = 40
 private const val HistorySize: Int = 20
+
+// Minimum number of samples needed to calculate a velocity, for all strategies.
+private const val MinSampleSize: Int = 2
 
 // TODO(b/204895043): Keep value in sync with VelocityPathFinder.HorizonMilliSeconds
 private const val HorizonMilliseconds: Int = 100
@@ -140,10 +142,13 @@ public fun VelocityTracker.addPointerInputChange(event: PointerInputChange, offs
  */
 public class VelocityTracker1D
 internal constructor(
-    // whether the data points added to the tracker represent differential values
-    // (i.e. change in the  tracked object's displacement since the previous data point).
-    // If false, it means that the data points added to the tracker will be considered as absolute
-    // values (e.g. positional values).
+    /**
+     * Whether the data points added to the tracker represent differential values (i.e. change in
+     * the tracked object's displacement since the previous data point).
+     *
+     * If false, it means that the data points added to the tracker will be considered as absolute
+     * values (e.g. positional values).
+     */
     public val isDataDifferential: Boolean = false,
     // The velocity tracking strategy that this instance uses for all velocity calculations.
     private val strategy: Strategy = Strategy.Lsq2,
@@ -175,15 +180,6 @@ internal constructor(
      *   differential. `false` otherwise.
      */
     public constructor(isDataDifferential: Boolean) : this(isDataDifferential, Strategy.Impulse)
-
-    private val minSampleSize: Int =
-        when (strategy) {
-            Strategy.Impulse -> 2
-            Strategy.Lsq2 -> {
-                @OptIn(ExperimentalComposeUiApi::class)
-                if (ComposeUiFlags.isVelocityTrackerMinSampleSizeFixEnabled) 2 else 3
-            }
-        }
 
     /**
      * A strategy used for velocity calculation. Each strategy has a different philosophy that could
@@ -274,7 +270,7 @@ internal constructor(
             sampleCount += 1
         } while (sampleCount < HistorySize)
 
-        if (sampleCount >= minSampleSize) {
+        if (sampleCount >= MinSampleSize) {
             // Choose computation logic based on strategy.
             return when (strategy) {
                 Strategy.Impulse -> {

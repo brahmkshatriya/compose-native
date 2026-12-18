@@ -19,12 +19,13 @@ package androidx.compose.ui.text.input
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.NativeTextEditingDelegate
-import androidx.compose.ui.platform.NativeTextInputContextMenuCustomAction
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.TextInputSelectionRect
 import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.platform.NativeTextInputContextMenuCustomAction
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.detachedCopy
+import androidx.compose.ui.platform.mapToTransformed
 import androidx.compose.ui.scene.ComposeSceneFocusManager
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.ResolvedTextDirection
@@ -52,14 +53,13 @@ internal open class ComposeTextInputConnection(
     coroutineScope: CoroutineScope,
     viewConfiguration: ViewConfiguration,
     focusedViewsList: FocusedViewsList?,
-    focusManager: () -> ComposeSceneFocusManager?,
-) :
-    TextInputConnection(
-        updateView = updateView,
-        coroutineScope = coroutineScope,
-        focusedViewsList = focusedViewsList,
-        focusManager = focusManager,
-    ) {
+    focusManager: () -> ComposeSceneFocusManager?
+) : TextInputConnection(
+    updateView = updateView,
+    coroutineScope = coroutineScope,
+    focusedViewsList = focusedViewsList,
+    focusManager = focusManager
+) {
     // Fixes a problem where the menu is shown before the textInputView gets its final layout.
     private var showMenuOrUpdatePosition = {}
 
@@ -69,17 +69,15 @@ internal open class ComposeTextInputConnection(
 
     override val textInputView =
         ComposeTextInputView(
-                doubleTapTimeoutMillis = viewConfiguration.doubleTapTimeoutMillis,
-                initialInput = inactiveTextEditingDelegate,
+            doubleTapTimeoutMillis = viewConfiguration.doubleTapTimeoutMillis,
+            initialInput = inactiveTextEditingDelegate,
+        ).also {
+            it.setAutoresizingMask(
+                UIViewAutoresizingFlexibleWidth or UIViewAutoresizingFlexibleHeight
             )
-            .also {
-                it.setAutoresizingMask(
-                    UIViewAutoresizingFlexibleWidth or UIViewAutoresizingFlexibleHeight
-                )
-            }
+        }
 
-    override val rootView: UIView
-        get() = textInputView
+    override val rootView: UIView get() = textInputView
 
     override fun start(request: PlatformTextInputMethodRequest) {
         textInputView.input = this
@@ -136,15 +134,16 @@ internal open class ComposeTextInputConnection(
     override fun caretDpRectForPosition(position: Int): DpRect? {
         val offset = textOffsetInView ?: return null
         val text = currentTextFieldValue?.text ?: return null
-        val currentTextLayoutResult = textLayoutResult ?: return null
+        val currentTextLayoutResult = transformedTextLayoutResult ?: return null
 
         if (position < 0 || position > text.length) {
             return null
         }
-        if (position > currentTextLayoutResult.multiParagraph.intrinsics.annotatedString.length) {
+        val transformedPosition = offsetMapping.mapToTransformed(position)
+        if (transformedPosition > currentTextLayoutResult.multiParagraph.intrinsics.annotatedString.length) {
             return null
         }
-        val rect = currentTextLayoutResult.getCursorRect(position).translate(offset)
+        val rect = currentTextLayoutResult.getCursorRect(transformedPosition).translate(offset)
         return rect.toDpRect(rootView.density).let {
             val halfWidth = CURSOR_THICKNESS / 2
             val center = (it.left + it.right) / 2
@@ -160,7 +159,7 @@ internal open class ComposeTextInputConnection(
                 writingDirection = TextDirection.Content,
                 containsStart = index == 0,
                 containsEnd = index == lineRects.lastIndex,
-                isVertical = false,
+                isVertical = false
             )
         }
     }
@@ -177,25 +176,28 @@ internal open class ComposeTextInputConnection(
         if (range.collapsed || isIncorrect(range)) {
             return emptySequence()
         }
+        val transformedRange = mapToTransformedOrdered(range)
+        if (transformedRange.collapsed) {
+            return emptySequence()
+        }
         val offset = textOffsetInView ?: return emptySequence()
-        val currentTextLayoutResult = textLayoutResult ?: return emptySequence()
-        if (range.end > currentTextLayoutResult.multiParagraph.intrinsics.annotatedString.length) {
+        val transformedTextLayoutResult = transformedTextLayoutResult ?: return emptySequence()
+        if (transformedRange.end > transformedTextLayoutResult.multiParagraph.intrinsics.annotatedString.length) {
             return emptySequence()
         }
 
-        val firstLine = currentTextLayoutResult.getLineForOffset(range.start)
-        val lastLine = currentTextLayoutResult.getLineForOffset(range.end)
-        val startX = currentTextLayoutResult.getCursorRect(range.start).left
-        val endX = currentTextLayoutResult.getCursorRect(range.end).left
+        val firstLine = transformedTextLayoutResult.getLineForOffset(transformedRange.start)
+        val lastLine = transformedTextLayoutResult.getLineForOffset(transformedRange.end)
+        val startX = transformedTextLayoutResult.getCursorRect(transformedRange.start).left
+        val endX = transformedTextLayoutResult.getCursorRect(transformedRange.end).left
         val density = rootView.density
 
         return (firstLine..lastLine).asSequence().mapNotNull { line ->
-            val lineLeft = currentTextLayoutResult.getLineLeft(line)
-            val lineRight = currentTextLayoutResult.getLineRight(line)
-            val isRtl =
-                currentTextLayoutResult.getParagraphDirection(
-                    currentTextLayoutResult.getLineStart(line)
-                ) == ResolvedTextDirection.Rtl
+            val lineLeft = transformedTextLayoutResult.getLineLeft(line)
+            val lineRight = transformedTextLayoutResult.getLineRight(line)
+            val isRtl = transformedTextLayoutResult.getParagraphDirection(
+                transformedTextLayoutResult.getLineStart(line)
+            ) == ResolvedTextDirection.Rtl
 
             val lineStartX = if (isRtl) lineRight else lineLeft
             val lineEndX = if (isRtl) lineLeft else lineRight
@@ -206,13 +208,11 @@ internal open class ComposeTextInputConnection(
                 return@mapNotNull null
             }
             Rect(
-                    left = min(from, to),
-                    top = currentTextLayoutResult.getLineTop(line),
-                    right = max(from, to),
-                    bottom = currentTextLayoutResult.getLineBottom(line),
-                )
-                .translate(offset)
-                .toDpRect(density)
+                left = min(from, to),
+                top = transformedTextLayoutResult.getLineTop(line),
+                right = max(from, to),
+                bottom = transformedTextLayoutResult.getLineBottom(line)
+            ).translate(offset).toDpRect(density)
         }
     }
 
@@ -228,24 +228,26 @@ internal open class ComposeTextInputConnection(
         paste: (() -> Unit)?,
         cut: (() -> Unit)?,
         selectAll: (() -> Unit)?,
-        customActions: List<NativeTextInputContextMenuCustomAction>?,
+        customActions: List<NativeTextInputContextMenuCustomAction>?
     ) {
         textInputView.updateAvailableSystemActions(
             copyBlock = copy,
             cut = cut,
             paste = paste,
             select = null,
-            selectAll = selectAll,
+            selectAll = selectAll
         )
     }
 
+    override val isTextMenuTransitioning: Boolean
+        get() = textInputView.isTextMenuTransitioning()
+
     val toolbarStatus: TextToolbarStatus
-        get() =
-            if (textInputView.isTextMenuShown()) {
-                TextToolbarStatus.Shown
-            } else {
-                TextToolbarStatus.Hidden
-            }
+        get() = if (textInputView.isTextMenuShown()) {
+            TextToolbarStatus.Shown
+        } else {
+            TextToolbarStatus.Hidden
+        }
 
     fun showToolbarMenu(
         rect: Rect,
@@ -269,7 +271,6 @@ internal open class ComposeTextInputConnection(
                 selectAll = onSelectAllRequested,
                 customActions = customActions?.map { CMPEditMenuCustomAction(it.title, it.action) },
             )
-            textMenuAppearanceChanged()
         }
         showMenuOrUpdatePosition()
     }
@@ -277,6 +278,5 @@ internal open class ComposeTextInputConnection(
     fun hideToolbar() {
         showMenuOrUpdatePosition = {}
         textInputView.hideTextMenu()
-        textMenuAppearanceChanged()
     }
 }

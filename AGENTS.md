@@ -35,8 +35,8 @@ The AndroidX version merged into `jb-main` does not establish a Compose Multipla
 ## Current synchronization point
 
 - Flattened local snapshot base: `c1f04f0b9b7acda3849d76fe0d271f7255ad827c`
-- Upstream release tag: `v1.13.0`
-- Last integrated upstream tip: `81dc27113bb08670ce8db88a70bdb2bff2328c06`
+- Upstream release tag: `v1.14.0-alpha01`
+- Last integrated upstream tip: `d9db705c543730a85ad65e9558f3ccabb29df3b6`
 - Local single-parent integration commit: `3887f84f1c290ea8f028cbddf6a70745f6a7450b`
 
 Record the release tag, the commit it points to, and the local integration commit after each sync.
@@ -56,7 +56,7 @@ git remote add upstream https://github.com/JetBrains/compose-multiplatform-core.
 read -r -p 'Verified Compose Multiplatform release tag: ' agent_release_tag
 git fetch --no-tags upstream \
   "refs/tags/$agent_release_tag:refs/remotes/upstream/releases/$agent_release_tag"
-agent_previous_upstream=81dc27113bb08670ce8db88a70bdb2bff2328c06
+agent_previous_upstream=d9db705c543730a85ad65e9558f3ccabb29df3b6
 agent_new_upstream=$(git rev-parse "refs/remotes/upstream/releases/$agent_release_tag^{commit}")
 
 # Check whether the last sync point and release are on the same line of history.

@@ -22,22 +22,20 @@ import kotlin.jvm.JvmInline
 
 @Immutable
 @JvmInline
-actual value class LineBreak private constructor(internal val mask: Int) {
+actual value class LineBreak internal constructor(
+    internal val mask: Int
+) {
     actual companion object {
-        @Stable
-        actual val Simple: LineBreak
+        @Stable actual val Simple: LineBreak
             get() = LineBreak(1)
 
-        @Stable
-        actual val Heading: LineBreak
+        @Stable actual val Heading: LineBreak
             get() = LineBreak(2)
 
-        @Stable
-        actual val Paragraph: LineBreak
+        @Stable actual val Paragraph: LineBreak
             get() = LineBreak(3)
 
-        @Stable
-        actual val Unspecified: LineBreak
+        @Stable actual val Unspecified: LineBreak
             get() = LineBreak(4)
     }
 }

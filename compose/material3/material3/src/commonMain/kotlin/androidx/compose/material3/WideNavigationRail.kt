@@ -174,7 +174,8 @@ public fun WideNavigationRail(
         modifier = modifier,
         isModal = false,
         expanded = state.targetValue.isExpanded,
-        colors = colors,
+        containerColor = colors.containerColor,
+        contentColor = colors.contentColor,
         shape = shape,
         header = header,
         windowInsets = windowInsets,
@@ -251,7 +252,8 @@ private fun WideNavigationRailLayout(
     modifier: Modifier,
     isModal: Boolean,
     expanded: Boolean,
-    colors: WideNavigationRailColors,
+    containerColor: Color,
+    contentColor: Color,
     shape: Shape,
     header: @Composable (() -> Unit)?,
     windowInsets: WindowInsets,
@@ -293,8 +295,8 @@ private fun WideNavigationRailLayout(
         )
 
     Surface(
-        color = if (!isModal) colors.containerColor else colors.modalContainerColor,
-        contentColor = if (!isModal) colors.contentColor else colors.modalContentColor,
+        color = containerColor,
+        contentColor = contentColor,
         shape = shape,
         modifier = modifier,
     ) {
@@ -354,8 +356,7 @@ private fun WideNavigationRailLayout(
 
                         val itemsPlaceables =
                             if (itemsCount > 0) mutableListOf<Placeable>() else null
-                        val itemExpandedMaxWidth =
-                            looseConstraints.maxWidth - WNRItemHorizontalPadding.roundToPx()
+                        val itemExpandedMaxWidth = looseConstraints.maxWidth
                         val itemMaxWidthConstraint =
                             (if (expanded) itemExpandedMaxWidth else actualMinWidth).coerceAtLeast(
                                 minimumA11ySize.roundToPx()
@@ -380,8 +381,7 @@ private fun WideNavigationRailLayout(
                                     )
                                 val maxItemWidth = measuredItem.measuredWidth
                                 if (expanded && expandedItemMaxWidth < maxItemWidth) {
-                                    expandedItemMaxWidth =
-                                        maxItemWidth + WNRItemHorizontalPadding.roundToPx()
+                                    expandedItemMaxWidth = maxItemWidth
                                 }
                                 constraintsOffset = measuredItem.height
                                 itemsPlaceables.add(measuredItem)
@@ -538,6 +538,60 @@ public fun ModalWideNavigationRail(
     contentPadding: PaddingValues = WideNavigationRailDefaults.ContentPadding,
     content: @Composable () -> Unit,
 ) {
+    val positionProgress =
+        animateFloatAsState(
+            targetValue = if (!state.targetValue.isExpanded) 0f else 1f,
+            // TODO: Load the motionScheme tokens from the component tokens file.
+            animationSpec = MotionSchemeKeyTokens.DefaultEffects.value(),
+        )
+    val isCollapsed: Boolean by remember { derivedStateOf { positionProgress.value == 0f } }
+    val modalExpanded: Boolean by remember { derivedStateOf { positionProgress.value >= 0.3f } }
+
+    ModalWideNavigationRailImpl(
+        modifier = modifier,
+        state = state,
+        isCollapsed = isCollapsed,
+        modalExpanded = modalExpanded,
+        hideOnCollapse = hideOnCollapse,
+        collapsedShape = collapsedShape,
+        expandedShape = expandedShape,
+        containerColor = colors.containerColor,
+        contentColor = colors.contentColor,
+        modalContainerColor = colors.modalContainerColor,
+        modalContentColor = colors.modalContentColor,
+        scrimColor = colors.modalScrimColor,
+        header = header,
+        expandedHeaderTopPadding = expandedHeaderTopPadding,
+        windowInsets = windowInsets,
+        arrangement = arrangement,
+        expandedProperties = expandedProperties,
+        contentPadding = contentPadding,
+        content = content,
+    )
+}
+
+@Composable
+private fun ModalWideNavigationRailImpl(
+    modifier: Modifier,
+    state: WideNavigationRailState,
+    isCollapsed: Boolean,
+    modalExpanded: Boolean,
+    hideOnCollapse: Boolean,
+    collapsedShape: Shape,
+    expandedShape: Shape,
+    containerColor: Color,
+    contentColor: Color,
+    modalContainerColor: Color,
+    modalContentColor: Color,
+    scrimColor: Color,
+    header: @Composable (() -> Unit)?,
+    expandedHeaderTopPadding: Dp,
+    windowInsets: WindowInsets,
+    arrangement: Arrangement.Vertical,
+    expandedProperties: ModalWideNavigationRailProperties,
+    contentPadding: PaddingValues,
+    content: @Composable () -> Unit,
+) {
     val rememberContent =
         if (hideOnCollapse) {
             content
@@ -549,14 +603,6 @@ public fun ModalWideNavigationRail(
         remember(state) {
             ModalWideNavigationRailState(state = state, animationSpec = modalStateAnimationSpec)
         }
-    val positionProgress =
-        animateFloatAsState(
-            targetValue = if (!state.targetValue.isExpanded) 0f else 1f,
-            // TODO: Load the motionScheme tokens from the component tokens file.
-            animationSpec = MotionSchemeKeyTokens.DefaultEffects.value(),
-        )
-    val isCollapsed: Boolean by remember { derivedStateOf { positionProgress.value == 0f } }
-    val modalExpanded: Boolean by remember { derivedStateOf { positionProgress.value >= 0.3f } }
     val scope = rememberCoroutineScope()
     val animateToDismiss: () -> Unit = {
         scope.launch {
@@ -579,7 +625,8 @@ public fun ModalWideNavigationRail(
             modifier = modifier,
             isModal = false,
             expanded = false,
-            colors = colors,
+            containerColor = containerColor,
+            contentColor = contentColor,
             shape = collapsedShape,
             header = header,
             windowInsets = windowInsets,
@@ -655,7 +702,7 @@ public fun ModalWideNavigationRail(
                     contentDescription = getString(Strings.CloseRail),
                     onClick = animateToDismiss,
                     alpha = { alpha },
-                    color = colors.modalScrimColor,
+                    color = scrimColor,
                 )
                 ModalWideNavigationRailContent(
                     expanded = hideOnCollapse || modalExpanded,
@@ -665,7 +712,8 @@ public fun ModalWideNavigationRail(
                     modalAnimateToDismiss = modalAnimateToDismiss,
                     modifier = modifier,
                     railState = modalState,
-                    colors = colors,
+                    modalContainerColor = modalContainerColor,
+                    modalContentColor = modalContentColor,
                     shape = expandedShape,
                     openModalRailMaxWidth = ExpandedRailMaxWidth,
                     header = {
@@ -826,10 +874,18 @@ public fun WideNavigationRailItem(
         startIconLabelTextStyle = NavigationRailHorizontalItemTokens.LabelTextFont.value,
         indicatorPadding = indicatorPadding,
         topIconIndicatorToLabelVerticalPadding = NavigationRailVerticalItemTokens.IconLabelSpace,
-        noLabelIndicatorPadding = WNRItemNoLabelIndicatorPadding,
+        noLabelIndicatorPadding = PaddingValues(WNRItemNoLabelIndicatorPadding),
         startIconToLabelHorizontalPadding = NavigationRailHorizontalItemTokens.IconLabelSpace,
-        itemHorizontalPadding = WNRItemHorizontalPadding,
-        colors = colors,
+        contentPadding =
+            if (iconPosition == NavigationItemIconPosition.Top || label == null) {
+                PaddingValues(horizontal = WNRItemHorizontalPadding)
+            } else {
+                PaddingValues(start = WNRItemHorizontalPadding)
+            },
+        textColor =
+            colors.textColor(selected, enabled, iconPosition == NavigationItemIconPosition.Top),
+        iconColor = colors.iconColor(selected, enabled),
+        indicatorColor = colors.selectedIndicatorColor,
         modifier = modifier,
         enabled = enabled,
         label = label,
@@ -1247,7 +1303,8 @@ private fun ModalWideNavigationRailContent(
     modalAnimateToDismiss: suspend () -> Unit,
     modifier: Modifier,
     railState: ModalWideNavigationRailState,
-    colors: WideNavigationRailColors,
+    modalContainerColor: Color,
+    modalContentColor: Color,
     shape: Shape,
     openModalRailMaxWidth: Dp,
     header: @Composable (() -> Unit)?,
@@ -1284,8 +1341,8 @@ private fun ModalWideNavigationRailContent(
 
     Surface(
         shape = shape,
-        color = colors.modalContainerColor,
-        contentColor = colors.modalContentColor,
+        color = modalContainerColor,
+        contentColor = modalContentColor,
         modifier =
             modifier
                 .widthIn(max = openModalRailMaxWidth)
@@ -1356,7 +1413,8 @@ private fun ModalWideNavigationRailContent(
                 },
             expanded = expanded,
             shape = shape,
-            colors = colors,
+            containerColor = modalContainerColor,
+            contentColor = modalContentColor,
             header = header,
             windowInsets = windowInsets,
             arrangement = arrangement,

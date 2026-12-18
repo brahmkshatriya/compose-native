@@ -16,22 +16,23 @@
 
 package androidx.compose.mpp.demo
 
-val IosSpecificFeatures =
-    Screen.Selection(
-        "iOS Features",
-        WindowInsetsDemos,
-        NativeModalWithNavigationExample,
-        NativePopupWithComposePopupExample,
-        HapticFeedbackExample,
-        IosPredictiveBackExample,
-        LazyColumnWithInteropViewsExample,
-        AccessibilityLiveRegionExample,
-        InteropViewAndSemanticsConfigMerge,
-        InteropExample,
-        ReusableMapsExample,
-        UpdatableInteropPropertiesExample,
-        IosImeOptionsExample,
-        NativeTextInputTextFields,
-        AutoSaveLoginPasswordExample,
-        PanPinchCircleExample,
-    )
+import androidx.compose.mpp.demo.textfield.AutoSaveLoginPasswordExample
+
+val IosSpecificFeatures = Screen.Selection(
+    "iOS Features",
+    WindowInsetsDemos,
+    NativeModalWithNavigationExample,
+    NativePopupWithComposePopupExample,
+    HapticFeedbackExample,
+    IosPredictiveBackExample,
+    LazyColumnWithInteropViewsExample,
+    AccessibilityLiveRegionExample,
+    InteropViewAndSemanticsConfigMerge,
+    InteropExample,
+    ReusableMapsExample,
+    UpdatableInteropPropertiesExample,
+    IosImeOptionsExample,
+    NativeTextInputTextFields,
+    AutoSaveLoginPasswordExample,
+    PanPinchCircleExample,
+)

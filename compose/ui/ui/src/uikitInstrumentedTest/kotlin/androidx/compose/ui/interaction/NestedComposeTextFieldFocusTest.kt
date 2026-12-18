@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -41,10 +40,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlinx.cinterop.ExperimentalForeignApi
 import platform.UIKit.UITextInputProtocol
 
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalForeignApi::class)
 class NestedComposeTextFieldFocusTest {
     @Test
     fun focusMovesToTextFieldInNestedComposeUIView() = runUIKitInstrumentedTest {
@@ -96,6 +93,7 @@ class NestedComposeTextFieldFocusTest {
         value: String,
         onFocusChanged: (Boolean) -> Unit,
     ) {
+        @Suppress("DEPRECATION")
         BasicTextField(
             value = value,
             onValueChange = {},
@@ -116,6 +114,7 @@ class NestedComposeTextFieldFocusTest {
             return textInRange(range)
         }
 
+    @Suppress("ConstPropertyName")
     private companion object {
         const val OuterFieldTag = "OuterField"
         const val NestedFieldHostTag = "NestedFieldHost"

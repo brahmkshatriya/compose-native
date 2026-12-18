@@ -17,11 +17,13 @@
 package androidx.compose.ui.integrations
 
 import androidx.compose.ui.navigationevent.IosBackNavigationEventInput
+import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.DefaultArchitectureComponentsOwner
 import androidx.compose.ui.platform.FrameChoreographer
 import androidx.compose.ui.platform.IosUiMediaScope
 import androidx.compose.ui.platform.WindowContext
 import androidx.compose.ui.platform.registerSkikoComposeImplementation
+import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.scene.ComposeSceneContext
 import androidx.compose.ui.scene.ComposeSceneMediator
 import androidx.compose.ui.scene.PlatformLayersComposeScene
@@ -34,8 +36,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import platform.UIKit.UIWindow
@@ -46,10 +52,12 @@ class ComposeSceneMediatorUnitTest {
         runBlocking {
             val context = Dispatchers.Main + Job()
             val frameChoreographer = makeFrameChoreographer()
-            val mediator =
-                makeMediator(coroutineContext = context, frameChoreographer = frameChoreographer)
+            val mediator = makeMediator(
+                coroutineContext = context,
+                frameChoreographer = frameChoreographer,
+            )
             mediator.setContent(
-                parentCompositionContext = frameChoreographer.frameRecomposer.compositionContext
+                parentCompositionContext = frameChoreographer.frameRecomposer.compositionContext,
             ) {}
             context.cancel()
 
@@ -75,6 +83,46 @@ class ComposeSceneMediatorUnitTest {
     }
 
     @Test
+    fun testFontFamilyResolverConcurrentFirstAccessIsSharedBetweenMediators() {
+        val context = Dispatchers.Main + Job()
+        val platformContexts = mutableListOf<PlatformContext>()
+
+        repeat(2) { index ->
+            val frameChoreographer = makeFrameChoreographer()
+            val mediator = makeMediator(
+                coroutineContext = context,
+                frameChoreographer = frameChoreographer,
+                composeSceneFactory = { platformContext ->
+                    platformContexts += platformContext
+                    createComposeScene(frameChoreographer, platformContext)
+                },
+            )
+
+            // Accessing scene density creates the lazy scene and invokes composeSceneFactory.
+            mediator.composeSceneDensity
+            check(platformContexts.size == index + 1)
+        }
+
+        runBlocking {
+            // Both coroutines are started undispatched and suspend on the same deferred value.
+            // Completing it releases them together, so the first resolver access happens
+            // concurrently from two worker threads.
+            val start = CompletableDeferred<Unit>()
+            val resolvers = platformContexts.map { platformContext ->
+                async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) {
+                    start.await()
+                    platformContext.fontFamilyResolver
+                }
+            }
+
+            start.complete(Unit)
+
+            assertSame(resolvers[0].await(), resolvers[1].await())
+        }
+        context.cancel()
+    }
+
+    @Test
     fun testComposeSceneDensityPreservesDensityWhenFontScaleChanges() {
         val context = Dispatchers.Main + Job()
         val mediator = makeMediator(coroutineContext = context)
@@ -91,41 +139,48 @@ class ComposeSceneMediatorUnitTest {
         coroutineContext: CoroutineContext,
         frameChoreographer: FrameChoreographer = makeFrameChoreographer(),
         windowContext: WindowContext = WindowContext(),
-    ): ComposeSceneMediator =
-        ComposeSceneMediator(
+        composeSceneFactory: (PlatformContext) -> ComposeScene = { platformContext ->
+            createComposeScene(frameChoreographer, platformContext)
+        },
+    ): ComposeSceneMediator = ComposeSceneMediator(
+        frameChoreographer = frameChoreographer,
+        onFocusBehavior = OnFocusBehavior.DoNothing,
+        isClearFocusOnMouseDownEnabled = false,
+        focusedViewsList = null,
+        windowContext = windowContext,
+        architectureComponentsOwner = DefaultArchitectureComponentsOwner(),
+        coroutineContext = coroutineContext,
+        navigationEventInput = IosBackNavigationEventInput(
             frameChoreographer = frameChoreographer,
-            onFocusBehavior = OnFocusBehavior.DoNothing,
-            isClearFocusOnMouseDownEnabled = false,
-            focusedViewsList = null,
-            windowContext = windowContext,
-            architectureComponentsOwner = DefaultArchitectureComponentsOwner(),
-            coroutineContext = coroutineContext,
-            navigationEventInput =
-                IosBackNavigationEventInput(
-                    frameChoreographer = frameChoreographer,
-                    density = Density(1f),
-                    initialLayoutDirection = LayoutDirection.Ltr,
-                    getTopLeftOffsetInWindow = { IntOffset.Zero },
-                    endEdgePanGestureBehavior = EndEdgePanGestureBehavior.Disabled,
-                ),
-            mediaScope = IosUiMediaScope(windowContext.windowInfo),
-            composeSceneFactory = { platformContext ->
-                registerSkikoComposeImplementation()
-                PlatformLayersComposeScene(
-                    frameRecomposer = frameChoreographer.frameRecomposer,
-                    density = Density(1f),
-                    composeSceneContext =
-                        object : ComposeSceneContext {
-                            override val platformContext = platformContext
-                        },
-                    invalidateLayout = {},
-                    invalidateDraw = {},
-                )
+            density = Density(1f),
+            initialLayoutDirection = LayoutDirection.Ltr,
+            getTopLeftOffsetInWindow = { IntOffset.Zero },
+            endEdgePanGestureBehavior = EndEdgePanGestureBehavior.Disabled,
+        ),
+        mediaScope = IosUiMediaScope(windowContext.windowInfo),
+        composeSceneFactory = composeSceneFactory,
+    )
+
+    private fun createComposeScene(
+        frameChoreographer: FrameChoreographer,
+        platformContext: PlatformContext,
+    ): ComposeScene {
+        registerSkikoComposeImplementation()
+        return PlatformLayersComposeScene(
+            frameRecomposer = frameChoreographer.frameRecomposer,
+            density = Density(1f),
+            composeSceneContext = object : ComposeSceneContext {
+                override val platformContext = platformContext
             },
+            invalidateLayout = {},
+            invalidateDraw = {},
         )
+    }
 
     private companion object {
-        /** Windows the tests created, kept alive for the whole test process. */
+        /**
+         * Windows the tests created, kept alive for the whole test process.
+         */
         private val retainedWindows = mutableListOf<UIWindow>()
 
         /** Returns a fresh choreographer, bound to a window that is never released. */

@@ -17,23 +17,23 @@
 package androidx.compose.ui.window
 
 import androidx.compose.ui.platform.DpInsets
-import androidx.compose.ui.platform.NativeTextEditingDelegate
 import androidx.compose.ui.platform.TextInputPosition
 import androidx.compose.ui.platform.TextInputRange
 import androidx.compose.ui.platform.TextInputStringTokenizer
 import androidx.compose.ui.platform.TextLayoutDirection
+import androidx.compose.ui.platform.NativeTextEditingDelegate
 import androidx.compose.ui.platform.caretRectForPosition
 import androidx.compose.ui.platform.selectTextNearCursor
 import androidx.compose.ui.platform.toTextRange
 import androidx.compose.ui.platform.toUITextRange
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.uikit.utils.CMPEditMenuCustomAction
-import androidx.compose.ui.uikit.utils.CMPGestureRecognizer
 import androidx.compose.ui.uikit.utils.CMPTextInputView
+import androidx.compose.ui.uikit.utils.CMPGestureRecognizer
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toCGRect
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CValue
@@ -43,7 +43,6 @@ import org.jetbrains.skiko.OS
 import org.jetbrains.skiko.OSVersion
 import org.jetbrains.skiko.available
 import platform.CoreGraphics.CGPoint
-import platform.CoreGraphics.CGPointEqualToPoint
 import platform.CoreGraphics.CGRect
 import platform.CoreGraphics.CGRectContainsPoint
 import platform.CoreGraphics.CGRectEqualToRect
@@ -52,7 +51,6 @@ import platform.CoreGraphics.CGRectGetWidth
 import platform.CoreGraphics.CGRectInset
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGRectZero
-import platform.CoreGraphics.CGSizeEqualToSize
 import platform.Foundation.NSComparisonResult
 import platform.Foundation.NSDictionary
 import platform.Foundation.NSOrderedAscending
@@ -65,7 +63,7 @@ import platform.UIKit.NSWritingDirection
 import platform.UIKit.NSWritingDirectionNatural
 import platform.UIKit.UIAction
 import platform.UIKit.UIColor
-import platform.UIKit.UIEdgeInsetsEqualToEdgeInsets
+import platform.UIKit.UIEditMenuInteraction
 import platform.UIKit.UIEdgeInsetsMake
 import platform.UIKit.UIEvent
 import platform.UIKit.UIGestureRecognizer
@@ -83,6 +81,7 @@ import platform.UIKit.UITextInputDelegateProtocol
 import platform.UIKit.UITextInputProtocol
 import platform.UIKit.UITextInputTokenizerProtocol
 import platform.UIKit.UITextInteraction
+import platform.UIKit.UITextInteractionDelegateProtocol
 import platform.UIKit.UITextInteractionMode
 import platform.UIKit.UITextLayoutDirection
 import platform.UIKit.UITextLayoutDirectionDown
@@ -98,15 +97,24 @@ import platform.UIKit.UITouch
 import platform.UIKit.UIView
 import platform.UIKit.UIWritingToolsBehavior
 import platform.UIKit.addInteraction
+import platform.UIKit.removeInteraction
+import platform.UIKit.interactions
 import platform.UIKit.systemBlueColor
 import platform.darwin.NSInteger
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 
-internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
-    CMPTextInputView(frame = CGRectZero.readValue()), UIKeyInputProtocol, UITextInputProtocol {
+internal class NativeTextInputView(
+    initialInput: NativeTextEditingDelegate,
+) : CMPTextInputView(frame = CGRectZero.readValue()),
+    UIKeyInputProtocol,
+    UITextInputProtocol,
+    UITextInteractionDelegateProtocol {
     private var _inputDelegate: UITextInputDelegateProtocol? = null
 
-    private val touchesTrackerGestureRecognizer =
-        TouchTrackingGestureRecognizer().also { addGestureRecognizer(it) }
+    private val touchesTrackerGestureRecognizer = TouchTrackingGestureRecognizer().also {
+        addGestureRecognizer(it)
+    }
 
     var input: NativeTextEditingDelegate = initialInput
         set(value) {
@@ -128,19 +136,50 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
     override fun canBecomeFirstResponder() = input.isInteractive
 
     private val selectionInteraction =
-        UITextInteraction.textInteractionForMode(
-                UITextInteractionMode.UITextInteractionModeEditable
-            )
-            .also { it.setTextInput(this) }
+        UITextInteraction.textInteractionForMode(UITextInteractionMode.UITextInteractionModeEditable)
+            .also {
+                it.setTextInput(this)
+                it.setDelegate(this)
+            }
     private var selectionInteractionAttached: Boolean = false
+
+    /** Whether a [selectionInteraction] gesture (e.g. the loupe) is tracking a touch. */
+    private var isSelectionInteractionActive = false
+
+    /**
+     * Whether the edit menu was visible when the first [selectionInteraction] gesture of the
+     * current touch began.
+     */
+    private var wasEditMenuVisibleOnTouchStart = false
+
+    /** Temporary flag to check whether the edit menu is visible */
+    private var isEditMenuRequested = false
+
+    /** Indicates if user currently changes selection */
+    private var isAdjustingSelection = false
 
     override fun didMoveToWindow() {
         super.didMoveToWindow()
         if (window != null && !selectionInteractionAttached) {
             // Ensure UIKit text interaction is attached early so that cursor and selection
             // handles can be created and shown when needed.
-            this.addInteraction(selectionInteraction)
-            selectionInteractionAttached = true
+            attachSelectionInteractionIfNeeded()
+        }
+    }
+
+    /**
+     * HACK: UIKit hides the caret whenever the marked text range of a UITextInput changes.
+     * Removing the editable text interaction and adding it back, then re-activating the selection
+     * display, brings the caret back.
+     */
+    private fun didUpdateMarkedRange() {
+        dispatch_async(dispatch_get_main_queue()) {
+            if (!isFirstResponder() || selectionInteraction.view != this) {
+                return@dispatch_async
+            }
+            removeInteraction(selectionInteraction)
+            addInteraction(selectionInteraction)
+            activateSelectionDisplayIfNeeded()
         }
     }
 
@@ -153,15 +192,29 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
         val result = super.becomeFirstResponder()
 
         if (!isFirstResponder && this.isFirstResponder()) {
-            this.addInteraction(selectionInteraction)
+            this.attachSelectionInteractionIfNeeded()
             this.activateTextInputInteractionIfNeeded()
+        }
+        touchesTrackerGestureRecognizer.onTouchesTrackingChanged = {
+            completeAdjustingSelectionIfNeeded(force = false)
         }
 
         return result
     }
 
+    private fun attachSelectionInteractionIfNeeded() {
+        if (selectionInteractionAttached) return
+        this.addInteraction(selectionInteraction)
+        selectionInteractionAttached = true
+    }
+
     override fun resignFirstResponder(): Boolean {
+        // Complete ongoing selection activities, if any.
+        completeAdjustingSelectionIfNeeded(force = true)
+        touchesTrackerGestureRecognizer.onTouchesTrackingChanged = {}
+        
         input.onResignFocus()
+        
         return super.resignFirstResponder()
     }
 
@@ -205,19 +258,28 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
     }
 
     /**
-     * Inserts a character into the displayed text. Add the character text to your class’s backing
-     * store at the index corresponding to the cursor and redisplay the text.
+     * Inserts a character into the displayed text.
+     * Add the character text to your class’s backing store at the index corresponding to the cursor and redisplay the text.
      * https://developer.apple.com/documentation/uikit/uikeyinput/1614543-inserttext
-     *
      * @param text A string object representing the character typed on the system keyboard.
      */
     override fun insertText(text: String) {
         input.insertText(text)
+        dismissVisibleEditMenuIfNeeded()
+    }
+
+    private fun dismissVisibleEditMenuIfNeeded() {
+        if (!isEditMenuRequested) return
+
+        for (interaction in interactions) {
+            (interaction as? UIEditMenuInteraction)?.dismissMenu()
+        }
+        isEditMenuRequested = false
     }
 
     /**
-     * Deletes a character from the displayed text. Remove the character just before the cursor from
-     * your class’s backing store and redisplay the text.
+     * Deletes a character from the displayed text.
+     * Remove the character just before the cursor from your class’s backing store and redisplay the text.
      * https://developer.apple.com/documentation/uikit/uikeyinput/1614572-deletebackward
      */
     override fun deleteBackward() {
@@ -235,7 +297,6 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
     /**
      * Returns the text in the specified range.
      * https://developer.apple.com/documentation/uikit/uitextinput/1614527-text
-     *
      * @param range A range of text in a document.
      * @return A substring of a document that falls within the specified range.
      */
@@ -247,7 +308,6 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
     /**
      * Replaces the text in a document that is in the specified range.
      * https://developer.apple.com/documentation/uikit/uitextinput/1614558-replace
-     *
      * @param range A range of text in a document.
      * @param withText A string to replace the text in range.
      */
@@ -258,16 +318,16 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
 
     override fun setSelectedTextRange(selectedTextRange: UITextRange?) {
         val range = selectedTextRange?.toTextRange()
-        if (input.getSelectedTextRange() == range) {
-            return
-        }
+        if (input.getSelectedTextRange() == range) { return }
 
         // iOS <= 16 does not update selection handles when selection changes from the keyboard
         // Posting an extra notification solves this issue
-        val notifySelectionChanges =
-            !available(OS.Ios to OSVersion(major = 17)) &&
-                !touchesTrackerGestureRecognizer.isTrackingTouches
-        if (notifySelectionChanges) {
+        val notifySelectionChanges = !available(OS.Ios to OSVersion(major = 17)) &&
+            !touchesTrackerGestureRecognizer.isTrackingTouches
+        if (!isAdjustingSelection && touchesTrackerGestureRecognizer.isTrackingTouches) {
+            isAdjustingSelection = true
+            selectionWillChange()
+        } else if (notifySelectionChanges) {
             selectionWillChange()
         }
         input.setSelectedTextRange(range)
@@ -276,10 +336,18 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
         }
     }
 
+    private fun completeAdjustingSelectionIfNeeded(force: Boolean) {
+        if (isAdjustingSelection && (force || !touchesTrackerGestureRecognizer.isTrackingTouches)) {
+            isAdjustingSelection = false
+            selectionDidChange()
+        }
+    }
+
     /**
-     * The range of selected text in a document. If the text range has a length, it indicates the
-     * currently selected text. If it has zero length, it indicates the caret (insertion point). If
-     * the text-range object is nil, it indicates that there is no current selection.
+     * The range of selected text in a document.
+     * If the text range has a length, it indicates the currently selected text.
+     * If it has zero length, it indicates the caret (insertion point).
+     * If the text-range object is nil, it indicates that there is no current selection.
      * https://developer.apple.com/documentation/uikit/uitextinput/1614541-selectedtextrange
      */
     override fun selectedTextRange(): UITextRange? {
@@ -287,10 +355,11 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
     }
 
     /**
-     * The range of currently marked text in a document. If there is no marked text, the value of
-     * the property is nil. Marked text is provisionally inserted text that requires user
-     * confirmation; it occurs in multistage text input. The current selection, which can be a caret
-     * or an extended range, always occurs within the marked text.
+     * The range of currently marked text in a document.
+     * If there is no marked text, the value of the property is nil.
+     * Marked text is provisionally inserted text that requires user confirmation;
+     * it occurs in multistage text input.
+     * The current selection, which can be a caret or an extended range, always occurs within the marked text.
      * https://developer.apple.com/documentation/uikit/uitextinput/1614489-markedtextrange
      */
     override fun markedTextRange(): UITextRange? {
@@ -306,31 +375,32 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
     }
 
     /**
-     * Inserts the provided text and marks it to indicate that it is part of an active input
-     * session. Setting marked text either replaces the existing marked text or, if none is present,
-     * inserts it in place of the current selection.
+     * Inserts the provided text and marks it to indicate that it is part of an active input session.
+     * Setting marked text either replaces the existing marked text or,
+     * if none is present, inserts it in place of the current selection.
      * https://developer.apple.com/documentation/uikit/uitextinput/1614465-setmarkedtext
-     *
      * @param markedText The text to be marked.
-     * @param selectedRange A range within markedText that indicates the current selection. This
-     *   range is always relative to markedText.
+     * @param selectedRange A range within markedText that indicates the current selection.
+     * This range is always relative to markedText.
      */
     override fun setMarkedText(markedText: String?, selectedRange: CValue<NSRange>) {
-        val relativeTextRange =
-            selectedRange.useContents {
-                val loc = location.toInt()
-                TextRange(loc, loc + length.toInt())
-            }
+        val relativeTextRange = selectedRange.useContents {
+            val loc = location.toInt()
+            TextRange(loc, loc + length.toInt())
+        }
 
-        input.setMarkedText(markedText, relativeTextRange)
+        input.setMarkedText(markedText ?: "", relativeTextRange)
+        didUpdateMarkedRange()
     }
 
     /**
-     * Unmarks the currently marked text. After this method is called, the value of markedTextRange
-     * is nil. https://developer.apple.com/documentation/uikit/uitextinput/1614512-unmarktext
+     * Unmarks the currently marked text.
+     * After this method is called, the value of markedTextRange is nil.
+     * https://developer.apple.com/documentation/uikit/uitextinput/1614512-unmarktext
      */
     override fun unmarkText() {
         input.unmarkText()
+        didUpdateMarkedRange()
     }
 
     override fun beginningOfDocument(): UITextPosition {
@@ -345,30 +415,30 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
         return TextInputPosition(input.endOfDocument())
     }
 
-    /** Attention! fromPosition and toPosition may be null */
+    /**
+     * Attention! fromPosition and toPosition may be null
+     */
     override fun textRangeFromPosition(
         fromPosition: UITextPosition,
-        toPosition: UITextPosition,
+        toPosition: UITextPosition
     ): UITextRange? {
         val from = (fromPosition as? TextInputPosition)?.position ?: return null
         val to = (toPosition as? TextInputPosition)?.position ?: return null
         return TextInputRange(
             TextInputPosition(minOf(from, to)),
-            TextInputPosition(maxOf(from, to)),
+            TextInputPosition(maxOf(from, to))
         )
     }
 
     /**
      * Attention! position may be null
-     *
      * @param position a custom UITextPosition object that represents a location in a document.
      * @param offset a character offset from position. It can be a positive or negative value.
-     *   Offset should be considered as a number of Unicode characters. One Unicode character can
-     *   contain several bytes.
+     * Offset should be considered as a number of Unicode characters. One Unicode character can contain several bytes.
      */
     override fun positionFromPosition(
         position: UITextPosition,
-        offset: NSInteger,
+        offset: NSInteger
     ): UITextPosition? {
         val p = (position as? TextInputPosition)?.position ?: return null
         return input.positionFromPosition(position = p, offset = offset.toInt())?.let {
@@ -378,18 +448,17 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
 
     private fun positionFromPositionVertical(
         position: UITextPosition,
-        offset: NSInteger,
+        offset: NSInteger
     ): UITextPosition? {
         val p = (position as? TextInputPosition)?.position ?: return null
-        return input
-            .verticalPositionFromPosition(position = p, verticalOffset = offset.toInt())
+        return input.verticalPositionFromPosition(position = p, verticalOffset = offset.toInt())
             ?.let { TextInputPosition(it) }
     }
 
     override fun positionFromPosition(
         position: UITextPosition,
         inDirection: UITextLayoutDirection,
-        offset: NSInteger,
+        offset: NSInteger
     ): UITextPosition? {
         return when (inDirection) {
             UITextLayoutDirectionLeft -> positionFromPosition(position, -offset)
@@ -400,21 +469,22 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
         }
     }
 
-    /** Attention! position and toPosition may be null */
+    /**
+     * Attention! position and toPosition may be null
+     */
     override fun comparePosition(
         position: UITextPosition,
-        toPosition: UITextPosition,
+        toPosition: UITextPosition
     ): NSComparisonResult {
         val from = (position as? TextInputPosition)?.position ?: return NSOrderedSame
         val to = (toPosition as? TextInputPosition)?.position ?: return NSOrderedSame
-        val result =
-            if (from < to) {
-                NSOrderedAscending
-            } else if (from > to) {
-                NSOrderedDescending
-            } else {
-                NSOrderedSame
-            }
+        val result = if (from < to) {
+            NSOrderedAscending
+        } else if (from > to) {
+            NSOrderedDescending
+        } else {
+            NSOrderedSame
+        }
         return result
     }
 
@@ -427,7 +497,7 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
 
     override fun characterOffsetOfPosition(
         position: UITextPosition,
-        withinRange: UITextRange,
+        withinRange: UITextRange
     ): NSInteger {
         val withinTextRange = withinRange.toTextRange() ?: return 0L
         val intermediatePosition = (position as? TextInputPosition)?.position ?: 0
@@ -436,34 +506,34 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
 
     override fun positionWithinRangeAtCharacterOffset(
         range: UITextRange,
-        atCharacterOffset: NSInteger,
+        atCharacterOffset: NSInteger
     ): UITextPosition {
         val fallback = TextInputPosition(0)
         val textRange = range.toTextRange() ?: return fallback
-        return (textRange.start + atCharacterOffset.toInt())
-            .takeIf { range.isValid() && it in textRange }
+        return (textRange.start + atCharacterOffset.toInt()).takeIf { range.isValid() && it in textRange }
             ?.let { TextInputPosition(it) } ?: fallback
     }
 
     override fun positionWithinRangeFarthestInDirection(
         range: UITextRange,
-        farthestInDirection: UITextLayoutDirection,
+        farthestInDirection: UITextLayoutDirection
     ): UITextPosition {
         val fallback = TextInputPosition(0)
         val textRange = range.toTextRange() ?: return fallback
         return TextLayoutDirection(farthestInDirection)?.let { direction ->
-            input.positionWithinRange(textRange, direction)?.let { TextInputPosition(it) }
+            input.positionWithinRange(textRange, direction)?.let {
+                TextInputPosition(it)
+            }
         } ?: fallback
     }
 
     override fun characterRangeByExtendingPosition(
         position: UITextPosition,
-        inDirection: UITextLayoutDirection,
+        inDirection: UITextLayoutDirection
     ): UITextRange? {
         val oldPosition = position as? TextInputPosition ?: return null
-        val newPosition =
-            positionFromPosition(oldPosition, inDirection = inDirection, offset = 1)
-                as? TextInputPosition ?: return null
+        val newPosition = positionFromPosition(oldPosition, inDirection = inDirection, offset = 1)
+            as? TextInputPosition ?: return null
         return if (newPosition.position < oldPosition.position) {
             TextInputRange(newPosition, oldPosition)
         } else {
@@ -473,20 +543,21 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
 
     override fun baseWritingDirectionForPosition(
         position: UITextPosition,
-        inDirection: UITextStorageDirection,
+        inDirection: UITextStorageDirection
     ): NSWritingDirection {
         return NSWritingDirectionNatural
     }
 
     override fun setBaseWritingDirection(
         writingDirection: NSWritingDirection,
-        forRange: UITextRange,
+        forRange: UITextRange
     ) {}
 
     override fun firstRectForRange(range: UITextRange): CValue<CGRect> {
         val fallback = CGRectZero.readValue()
         val textRange = range.toTextRange() ?: return fallback
-        return input.firstSelectionRectForRange(textRange)?.toCGRect() ?: fallback
+        return input.firstSelectionRectForRange(textRange)?.toCGRect()
+            ?: fallback
     }
 
     override fun caretRectForPosition(position: UITextPosition): CValue<CGRect> =
@@ -494,11 +565,10 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
 
     override fun selectionRectsForRange(range: UITextRange): List<*> {
         val fallbackList = listOf<UITextSelectionRect>()
-        val textRange =
-            TextRange(
-                start = (range.start as? TextInputPosition)?.position ?: return fallbackList,
-                end = (range.end as? TextInputPosition)?.position ?: return fallbackList,
-            )
+        val textRange = TextRange(
+            start = (range.start as? TextInputPosition)?.position ?: return fallbackList,
+            end = (range.end as? TextInputPosition)?.position ?: return fallbackList
+        )
         return input.selectionDpRectsForRange(textRange)
     }
 
@@ -510,27 +580,28 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
 
     override fun closestPositionToPoint(
         point: CValue<CGPoint>,
-        withinRange: UITextRange,
+        withinRange: UITextRange
     ): UITextPosition? {
         val textRange = (withinRange as? TextInputRange)?.toTextRange() ?: return null
-        val closestPosition =
-            input.closestPositionToPoint(point.useContents { DpOffset(x.dp, y.dp) }, textRange)
-                ?: return null
+        val closestPosition = input.closestPositionToPoint(
+            point.useContents { DpOffset(x.dp, y.dp) },
+            textRange
+        ) ?: return null
         return TextInputPosition(closestPosition)
     }
 
     override fun characterRangeAtPoint(point: CValue<CGPoint>): UITextRange? {
         val characterRange =
             input.characterRangeAtPoint(point.useContents { DpOffset(x.dp, y.dp) }) ?: return null
-        return TextInputRange(characterRange.start, characterRange.end)
+        return characterRange.toUITextRange()
     }
 
     override fun textStylingAtPosition(
         position: UITextPosition,
-        inDirection: UITextStorageDirection,
+        inDirection: UITextStorageDirection
     ): Map<Any?, *> {
         return NSDictionary.dictionary()
-        // TODO: Need to implement
+        //TODO: Need to implement
     }
 
     override fun shouldChangeTextInRange(range: UITextRange, replacementText: String): Boolean {
@@ -544,52 +615,43 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
     }
 
     override fun inputView(): UIView? = input.inputTraits.inputView()
-
     override fun inputAccessoryView(): UIView? = input.inputTraits.inputAccessoryView()
-
     override fun keyboardType(): UIKeyboardType = input.inputTraits.keyboardType()
-
     override fun keyboardAppearance(): UIKeyboardAppearance = input.inputTraits.keyboardAppearance()
-
     override fun returnKeyType(): UIReturnKeyType = input.inputTraits.returnKeyType()
-
     override fun textContentType(): UITextContentType = input.inputTraits.textContentType()
-
     override fun isSecureTextEntry(): Boolean = input.inputTraits.isSecureTextEntry()
-
-    override fun enablesReturnKeyAutomatically(): Boolean =
-        input.inputTraits.enablesReturnKeyAutomatically()
-
-    override fun autocapitalizationType(): UITextAutocapitalizationType =
-        input.inputTraits.autocapitalizationType()
-
-    override fun autocorrectionType(): UITextAutocorrectionType =
-        input.inputTraits.autocorrectionType()
-
-    override fun spellCheckingType(): UITextSpellCheckingType =
-        input.inputTraits.spellCheckingType()
-
-    override fun writingToolsBehavior(): UIWritingToolsBehavior =
-        input.inputTraits.writingToolsBehavior()
-
+    override fun enablesReturnKeyAutomatically(): Boolean = input.inputTraits.enablesReturnKeyAutomatically()
+    override fun autocapitalizationType(): UITextAutocapitalizationType = input.inputTraits.autocapitalizationType()
+    override fun autocorrectionType(): UITextAutocorrectionType = input.inputTraits.autocorrectionType()
+    override fun spellCheckingType(): UITextSpellCheckingType = input.inputTraits.spellCheckingType()
+    override fun writingToolsBehavior(): UIWritingToolsBehavior = input.inputTraits.writingToolsBehavior()
     override fun isEditable(): Boolean = input.isEditable
 
-    /** Call when something changes in text data */
+    /**
+     * Call when something changes in text data
+     */
     fun textWillChange() {
         _inputDelegate?.textWillChange(this)
     }
 
-    /** Call when something changes in text data */
+    /**
+     * Call when something changes in text data
+     */
     fun textDidChange() {
         _inputDelegate?.textDidChange(this)
     }
 
-    /** Call when something changes in text data */
+    /**
+     * Call when something changes in text data
+     */
     fun selectionWillChange() {
         _inputDelegate?.selectionWillChange(this)
     }
 
-    /** Call when something changes in text data */
+    /**
+     * Call when something changes in text data
+     */
     fun selectionDidChange() {
         _inputDelegate?.selectionDidChange(this)
     }
@@ -624,8 +686,8 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
 
     // On iOS Select and Select All buttons appear only when text selection is empty.
     // The presence of the onSelectAll lambda indicates that the select action is available.
-    private val showSelectAndSelectAllMenus: Boolean
-        get() = onSelectAll != null && hasText() && input.getSelectedTextRange()?.length == 0
+    private val showSelectAndSelectAllMenus: Boolean get() =
+        onSelectAll != null && hasText() && input.getSelectedTextRange()?.length == 0
 
     override fun canPerformAction(action: COpaquePointer?, withSender: Any?): Boolean =
         when (NSStringFromSelector(action)) {
@@ -634,6 +696,7 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
             "cut:" -> onCut != null
             "selectAll:" -> showSelectAndSelectAllMenus
             "select:" -> showSelectAndSelectAllMenus
+            "replace:" -> input.isEditable && input.isInteractive
             else -> super.canPerformAction(action, withSender)
         }
 
@@ -642,16 +705,27 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
         paste: (() -> Unit)?,
         cut: (() -> Unit)?,
         selectAll: (() -> Unit)?,
-        customActions: List<CMPEditMenuCustomAction>,
+        customActions: List<CMPEditMenuCustomAction>
     ) {
+        val availableActionsChanged = (onCopy != null) != (copy != null) ||
+            (onPaste != null) != (paste != null) ||
+            (onCut != null) != (cut != null) ||
+            (onSelectAll != null) != (selectAll != null) ||
+            this.customActions.map { it.title } != customActions.map { it.title }
+
         onCopy = copy
         onPaste = paste
         onCut = cut
         onSelectAll = selectAll
         this.customActions = customActions
+
+        if (availableActionsChanged) {
+            reloadVisibleEditMenu()
+        }
     }
 
     override fun editMenuForTextRange(textRange: UITextRange, suggestedActions: List<*>): UIMenu? {
+        isEditMenuRequested = true
         val customMenuElements = makeCustomMenuElements()
         if (customMenuElements.isEmpty()) return null // The default menu would be returned
 
@@ -659,6 +733,37 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
         val suggestedActionsElements = suggestedActions as List<UIMenuElement>
 
         return UIMenu.menuWithTitle("", children = customMenuElements + suggestedActionsElements)
+    }
+
+    /**
+     * A press on the caret starts the loupe almost immediately and, if released before the tap
+     * timeout, is also recognized as a tap. The loupe shows the edit menu when it ends without
+     * moving the caret, and the tap then toggles the menu off, so such presses never showed the
+     * menu. Native text fields toggle the menu relative to its state before the press.
+     */
+    override fun interactionShouldBegin(
+        interaction: UITextInteraction,
+        atPoint: CValue<CGPoint>
+    ): Boolean {
+        if (!isSelectionInteractionActive) {
+            isEditMenuRequested = false
+            // HACK: Check if edit menu visible. The `reloadVisibleMenu` will trigger the
+            // `editMenuForTextRange` in this case.
+            for (interaction in interactions) {
+                (interaction as? UIEditMenuInteraction)?.reloadVisibleMenu()
+            }
+            wasEditMenuVisibleOnTouchStart = isEditMenuRequested
+            return true
+        }
+        return wasEditMenuVisibleOnTouchStart
+    }
+
+    override fun interactionWillBegin(interaction: UITextInteraction) {
+        isSelectionInteractionActive = true
+    }
+
+    override fun interactionDidEnd(interaction: UITextInteraction) {
+        isSelectionInteractionActive = false
     }
 
     private fun makeCustomMenuElements(): List<UIMenuElement> {
@@ -675,11 +780,9 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
         }
     }
 
-    private val _tokenizer =
-        TextInputStringTokenizer(textInput = this) {
-            input.textInRange(TextRange(0, input.endOfDocument()))
-        }
-
+    private val _tokenizer = TextInputStringTokenizer(textInput = this) {
+        input.textInRange(TextRange(0, input.endOfDocument()))
+    }
     override fun tokenizer(): UITextInputTokenizerProtocol = _tokenizer
 
     private fun UITextRange.isValid(): Boolean {
@@ -690,23 +793,23 @@ internal class NativeTextInputView(initialInput: NativeTextEditingDelegate) :
 }
 
 /**
- * A [UIScrollView] that hosts the [NativeTextInputView] when native input handling (Native Text
- * Input) is enabled.
+ * A [UIScrollView] that hosts the [NativeTextInputView] when native input handling (Native Text Input)
+ * is enabled.
  *
  * This container is necessary because:
  * 1. It provides a native coordinate system that matches the "full" (unclipped) text layout,
- *    allowing native iOS overlays (like the magnifier, floating cursor, and selection handles) to
- *    align correctly with the Compose-rendered text.
- * 2. It synchronizes its [contentOffset] and [contentInset] with the Compose text field's internal
- *    scroll state, ensuring that the UITextInput-conforming overlay view ([NativeTextInputView])
- *    stays in sync with the visual rendering.
+ *    allowing native iOS overlays (like the magnifier, floating cursor, and selection handles)
+ *    to align correctly with the Compose-rendered text.
+ * 2. It synchronizes its [contentOffset] and [contentInset] with the Compose text field's
+ *    internal scroll state, ensuring that the UITextInput-conforming overlay view
+ *    ([NativeTextInputView]) stays in sync with the visual rendering.
  * 3. It provides a larger hit-testing area for native interactive elements (like selection handles)
  *    that may overflow the immediate visual bounds of the text field.
  *
- * This view does not handle user-driven scrolling; scrolling is still managed by Compose, which
- * then updates this scroll view's state.
+ * This view does not handle user-driven scrolling; scrolling is still managed by Compose,
+ * which then updates this scroll view's state.
  */
-internal class NativeTextInputScrollView : UIScrollView(frame = CGRectZero.readValue()) {
+internal class NativeTextInputScrollView: UIScrollView(frame = CGRectZero.readValue()) {
     init {
         setScrollEnabled(false)
         setShowsVerticalScrollIndicator(false)
@@ -716,12 +819,18 @@ internal class NativeTextInputScrollView : UIScrollView(frame = CGRectZero.readV
         setClipsToBounds(true)
     }
 
+    // Set at the beginning of every touch and serve as switch between the native text selection
+    // gestures and the own text field decorative box nodes.
+    var nativeGesturesEnabled = true
+
     var textView: NativeTextInputView? = null
         set(value) {
             if (field != value) {
                 field?.removeFromSuperview()
                 field = value
-                value?.let { addSubview(value) }
+                value?.let {
+                    addSubview(value)
+                }
             }
         }
 
@@ -732,94 +841,81 @@ internal class NativeTextInputScrollView : UIScrollView(frame = CGRectZero.readV
         val hitTestResult = super.hitTest(point, withEvent)
 
         return if (available(OS.Ios to OSVersion(major = 17))) {
-            (hitTestResult
-                    ?: hitTestTextInteractiveViews(
-                        point = point,
-                        excludeItemsWithBounds = textView.bounds,
-                    ))
-                ?.let {
-                    // The text input view always returns self as a hit test result, regardless of
-                    // whether
-                    // the pointer hits interactive elements within the view, such as selection
-                    // handles.
-                    textView
-                }
+            (hitTestResult ?: hitTestTextInteractiveViews(
+                point = point,
+                excludeItemsWithBounds = textView.bounds
+            ))?.let {
+                // The text input view always returns self as a hit test result, regardless of whether
+                // the pointer hits interactive elements within the view, such as selection handles.
+                textView
+            }
         } else {
             // On iOS <= 16 actual text interaction view is zero size.
             // Find it using hit testing over subviews.
-            hitTestResult
-                ?: textView.subviews.firstNotNullOfOrNull { subview ->
-                    subview as UIView
-                    val subviewPoint = this.convertPoint(point, toView = subview)
-                    subview.hitTest(subviewPoint, withEvent = withEvent)
-                }
+            hitTestResult ?: textView.subviews.firstNotNullOfOrNull { subview ->
+                subview as UIView
+                val subviewPoint = this.convertPoint(point, toView = subview)
+                subview.hitTest(subviewPoint, withEvent = withEvent)
+            }
         }
     }
+
+    private var previousDpFrame: DpRect? = null
+    private var previousDpTextBounds: DpRect? = null
+    private var previousDpInsets: DpInsets? = null
 
     /**
      * Updates frames and insets of the scroll view and underlying text view.
      *
      * Note on units:
-     * - `dpNewFrame` and `dpTextBounds` are in Compose `Dp` (mapped 1:1 to iOS points via
-     *   `asCGRect()`).
+     * - `dpNewFrame` and `dpTextBounds` are in Compose `Dp` (mapped 1:1 to iOS points via `asCGRect()`).
      * - `dpInsets` is in Compose `Dp` and can be passed to UIKit as POINTS directly.
      */
     fun setFrame(dpNewFrame: DpRect, dpTextBounds: DpRect, dpInsets: DpInsets) {
+        val hasChanges = previousDpFrame != dpNewFrame ||
+            previousDpTextBounds != dpTextBounds ||
+            previousDpInsets != dpInsets
+
+        if (!hasChanges) {
+            return
+        }
+
+        previousDpFrame = dpNewFrame
+        previousDpTextBounds = dpTextBounds
+        previousDpInsets = dpInsets
+
         val newFrame = dpNewFrame.toCGRect()
         val textBounds = dpTextBounds.toCGRect()
 
-        val textViewFrame =
-            CGRectMake(
-                x = 0.0,
-                y = 0.0,
-                width = CGRectGetWidth(textBounds),
-                height = CGRectGetHeight(textBounds),
-            )
+        val textViewFrame = CGRectMake(
+            x = 0.0,
+            y = 0.0,
+            width = CGRectGetWidth(textBounds),
+            height = CGRectGetHeight(textBounds)
+        )
 
-        val insets =
-            UIEdgeInsetsMake(
-                top = dpInsets.top.value.toDouble(),
-                left = dpInsets.left.value.toDouble(),
-                bottom = dpInsets.bottom.value.toDouble(),
-                right = dpInsets.right.value.toDouble(),
-            )
+        val insets = UIEdgeInsetsMake(
+            top = dpInsets.top.value.toDouble(),
+            left = dpInsets.left.value.toDouble(),
+            bottom = dpInsets.bottom.value.toDouble(),
+            right = dpInsets.right.value.toDouble()
+        )
 
         val scrollContentSize = textBounds.useContents { size.readValue() }
-        val scrollContentInset = textBounds.useContents { origin.readValue() }
+        val scrollContentOffset = textBounds.useContents { origin.readValue() }
 
-        val textFrameChanged =
-            textView?.let { !CGRectEqualToRect(it.frame, textViewFrame) } ?: false
-        val frameChanged = !CGRectEqualToRect(frame, newFrame)
-        val contentInsetChanged = !UIEdgeInsetsEqualToEdgeInsets(contentInset, insets)
-        val contentSizeChanged = !CGSizeEqualToSize(contentSize, scrollContentSize)
-        val contentOffsetChanged = !CGPointEqualToPoint(contentOffset, scrollContentInset)
-
-        val hasChanges =
-            textFrameChanged ||
-                frameChanged ||
-                contentInsetChanged ||
-                contentSizeChanged ||
-                contentOffsetChanged
-
-        if (hasChanges) {
-            textView?.selectionWillChange()
-
-            textView?.setFrame(textViewFrame)
-            setFrame(newFrame)
-            setContentInset(insets)
-            setContentSize(scrollContentSize)
-            setContentOffset(scrollContentInset)
-
-            textView?.selectionDidChange()
-        }
+        textView?.setFrame(textViewFrame)
+        setFrame(newFrame)
+        setContentInset(insets)
+        setContentSize(scrollContentSize)
+        setContentOffset(scrollContentOffset)
     }
 
     fun interactionModeAt(point: CValue<CGPoint>): UIKitInteropInteractionMode? {
-        val selectionHandleOrCursor =
-            hitTestTextInteractiveViews(
-                point = point,
-                excludeItemsWithBounds = textView?.bounds ?: CGRectZero.readValue(),
-            )
+        val selectionHandleOrCursor = hitTestTextInteractiveViews(
+            point = point,
+            excludeItemsWithBounds = textView?.bounds ?: CGRectZero.readValue()
+        )
 
         return if (selectionHandleOrCursor != null && selectionHandleOrCursor != this) {
             UIKitInteropInteractionMode.NonCooperative
@@ -833,14 +929,15 @@ internal class NativeTextInputScrollView : UIScrollView(frame = CGRectZero.readV
 
 /**
  * The method traverses the text input view hierarchy, looking for interactive elements such as
- * selection handles or the cursor: usually these are only views that have different boundaries from
- * the text input view. The method used to test interactive text editing elements when they are
- * outside the boundaries of the text input view.
+ * selection handles or the cursor: usually these are only views that have different boundaries
+ * from the text input view.
+ * The method used to test interactive text editing elements when they are outside the boundaries
+ * of the text input view.
  */
 private fun UIView.hitTestTextInteractiveViews(
     point: CValue<CGPoint>,
     excludeItemsWithBounds: CValue<CGRect>,
-    level: Int = 0,
+    level: Int = 0
 ): UIView? {
     subviews.reversed().forEach { subview ->
         subview as UIView
@@ -858,38 +955,55 @@ private fun UIView.hitTestTextInteractiveViews(
 private class TouchTrackingGestureRecognizer : CMPGestureRecognizer(target = null, action = null) {
     private val trackedTouches = mutableSetOf<UITouch>()
 
-    val isTrackingTouches: Boolean
-        get() = trackedTouches.isNotEmpty()
+    val isTrackingTouches: Boolean get() = trackedTouches.isNotEmpty()
+
+    var onTouchesTrackingChanged: (Boolean) -> Unit = {}
 
     init {
         cancelsTouchesInView = true
         delaysTouchesBegan = false
     }
 
+    private fun updateTouches(update: () -> Unit) {
+        val touchesBefore = trackedTouches.size
+        update()
+        if (touchesBefore == 0 && trackedTouches.isNotEmpty()) {
+            onTouchesTrackingChanged(true)
+        } else if (touchesBefore != 0 && trackedTouches.isEmpty()) {
+            onTouchesTrackingChanged(false)
+        }
+    }
+
     override fun touchesBegan(touches: Set<*>, withEvent: UIEvent) {
         super.touchesBegan(touches, withEvent)
 
-        touches.forEach {
-            it as UITouch
-            trackedTouches.add(it)
+        updateTouches {
+            touches.forEach {
+                it as UITouch
+                trackedTouches.add(it)
+            }
         }
     }
 
     override fun touchesEnded(touches: Set<*>, withEvent: UIEvent) {
         super.touchesEnded(touches, withEvent)
 
-        touches.forEach {
-            it as UITouch
-            trackedTouches.remove(it)
+        updateTouches {
+            touches.forEach {
+                it as UITouch
+                trackedTouches.remove(it)
+            }
         }
     }
 
     override fun touchesCancelled(touches: Set<*>, withEvent: UIEvent) {
         super.touchesCancelled(touches, withEvent)
 
-        touches.forEach {
-            it as UITouch
-            trackedTouches.remove(it)
+        updateTouches {
+            touches.forEach {
+                it as UITouch
+                trackedTouches.remove(it)
+            }
         }
     }
 

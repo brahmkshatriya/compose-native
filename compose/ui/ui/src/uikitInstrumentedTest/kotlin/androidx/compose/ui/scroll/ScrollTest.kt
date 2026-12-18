@@ -79,7 +79,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.readValue
 import org.jetbrains.skiko.OS
@@ -97,9 +96,9 @@ import platform.UIKit.didMoveToParentViewController
 internal class ScrollTest {
 
     /**
-     * Tests that a drag of the same value as the touch slop threshold will not trigger overscroll
-     * behavior in a vertically scrollable Column.
-     */
+     * Tests that a drag of the same value as the touch slop threshold will not trigger overscroll behavior
+     * in a vertically scrollable Column.
+     **/
     @Test
     fun testExactTouchSlopDrag() = runUIKitInstrumentedTest {
         val state = ScrollState(0)
@@ -107,18 +106,16 @@ internal class ScrollTest {
 
         setContent {
             Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .height(100.dp)
-                            .background(Color.Red)
-                            .onGloballyPositioned {
-                                boxRect = it.boundsInWindow().toDpRect(density)
-                            }
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(100.dp)
+                    .background(Color.Red)
+                    .onGloballyPositioned { boxRect = it.boundsInWindow().toDpRect(density) }
                 )
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth().height(screenSize.height).background(Color.Blue)
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(screenSize.height)
+                    .background(Color.Blue)
                 )
             }
         }
@@ -126,11 +123,14 @@ internal class ScrollTest {
         val initialBoxRect = boxRect.copy()
         val dyExact = CUPERTINO_TOUCH_SLOP.dp
 
-        touchDown(screenSize.center).dragBy(dy = dyExact)
+        val touch = touchDown(screenSize.center)
+            .dragBy(dy = dyExact)
 
         waitForIdle()
 
         assertEquals(initialBoxRect, boxRect)
+
+        touch.up()
     }
 
     @Test
@@ -141,29 +141,28 @@ internal class ScrollTest {
         setContent {
             CompositionLocalProvider(LocalDensity provides Density(0.5f)) {
                 Dialog(
-                    onDismissRequest = {},
-                    properties =
-                        DialogProperties(
-                            usePlatformDefaultWidth = false,
-                            usePlatformInsets = false,
-                            useSoftwareKeyboardInset = false,
-                        ),
+                    onDismissRequest = { },
+                    properties = DialogProperties(
+                        usePlatformDefaultWidth = false,
+                        usePlatformInsets = false,
+                        useSoftwareKeyboardInset = false,
+                    )
                 ) {
                     Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
                         Box(
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .height(100.dp)
-                                    .background(Color.Red)
-                                    .onGloballyPositioned {
-                                        boxRect = it.boundsInWindow().toDpRect(density)
-                                    }
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(100.dp)
+                                .background(Color.Red)
+                                .onGloballyPositioned {
+                                    boxRect = it.boundsInWindow().toDpRect(density)
+                                }
                         )
                         Box(
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .height(screenSize.height)
-                                    .background(Color.Blue)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(screenSize.height)
+                                .background(Color.Blue)
                         )
                     }
                 }
@@ -173,17 +172,20 @@ internal class ScrollTest {
         val initialBoxRect = boxRect.copy()
         val dyExact = CUPERTINO_TOUCH_SLOP.dp
 
-        touchDown(screenSize.center).dragBy(dy = dyExact)
+        val touch = touchDown(screenSize.center)
+            .dragBy(dy = dyExact)
 
         waitForIdle()
 
         assertEquals(initialBoxRect, boxRect)
+
+        touch.up()
     }
 
     /**
-     * Tests that a drag just over the touch slop threshold will trigger overscroll behavior in a
-     * vertically scrollable Column.
-     */
+     * Tests that a drag just over the touch slop threshold will trigger overscroll behavior
+     * in a vertically scrollable Column.
+     **/
     @Test
     fun testJustOverTouchSlopDrag() = runUIKitInstrumentedTest {
         val state = ScrollState(0)
@@ -191,31 +193,32 @@ internal class ScrollTest {
 
         setContent {
             Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .height(100.dp)
-                            .background(Color.Red)
-                            .onGloballyPositioned {
-                                boxRect = it.boundsInWindow().toDpRect(density)
-                            }
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(100.dp)
+                    .background(Color.Red)
+                    .onGloballyPositioned { boxRect = it.boundsInWindow().toDpRect(density) }
                 )
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth().height(screenSize.height).background(Color.White)
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(screenSize.height)
+                    .background(Color.White)
                 )
             }
         }
 
         val dyJustOver = CUPERTINO_TOUCH_SLOP.dp + 1.dp
 
-        touchDown(screenSize.center).dragBy(dy = dyJustOver)
+        val touch = touchDown(screenSize.center)
+            .dragBy(dy = dyJustOver)
 
         waitForIdle()
 
         assertTrue(boxRect.top > 0.dp)
         // Scroll state remains at 0 despite visual overscroll
         assertEquals(0 * density.density, state.value.toFloat())
+
+        touch.up()
     }
 
     @Test
@@ -226,29 +229,28 @@ internal class ScrollTest {
         setContent {
             CompositionLocalProvider(LocalDensity provides Density(0.5f)) {
                 Dialog(
-                    onDismissRequest = {},
-                    properties =
-                        DialogProperties(
-                            usePlatformDefaultWidth = false,
-                            usePlatformInsets = false,
-                            useSoftwareKeyboardInset = false,
-                        ),
+                    onDismissRequest = { },
+                    properties = DialogProperties(
+                        usePlatformDefaultWidth = false,
+                        usePlatformInsets = false,
+                        useSoftwareKeyboardInset = false,
+                    )
                 ) {
                     Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
                         Box(
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .height(100.dp)
-                                    .background(Color.Red)
-                                    .onGloballyPositioned {
-                                        boxRect = it.boundsInWindow().toDpRect(density)
-                                    }
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(100.dp)
+                                .background(Color.Red)
+                                .onGloballyPositioned {
+                                    boxRect = it.boundsInWindow().toDpRect(density)
+                                }
                         )
                         Box(
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .height(screenSize.height)
-                                    .background(Color.White)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(screenSize.height)
+                                .background(Color.White)
                         )
                     }
                 }
@@ -257,13 +259,16 @@ internal class ScrollTest {
 
         val dyJustOver = CUPERTINO_TOUCH_SLOP.dp + 1.dp
 
-        touchDown(screenSize.center).dragBy(dy = dyJustOver)
+        val touch = touchDown(screenSize.center)
+            .dragBy(dy = dyJustOver)
 
         waitForIdle()
 
         assertTrue(boxRect.top > 0.dp)
         // Scroll state remains at 0 despite visual overscroll
         assertEquals(0 * density.density, state.value.toFloat())
+
+        touch.up()
     }
 
     @Test
@@ -273,20 +278,18 @@ internal class ScrollTest {
 
         setContent {
             Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .height(100.dp)
-                            .background(Color.Red)
-                            .onGloballyPositioned {
-                                boxRect = it.boundsInWindow().toDpRect(density)
-                            }
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(100.dp)
+                    .background(Color.Red)
+                    .onGloballyPositioned {
+                        boxRect = it.boundsInWindow().toDpRect(density)
+                    }
                 )
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .height(screenSize.height.times(2))
-                            .background(Color.White)
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(screenSize.height.times(2))
+                    .background(Color.White)
                 )
             }
         }
@@ -296,14 +299,13 @@ internal class ScrollTest {
         var previousDiff = 0f
         val dragDelta = screenSize.center.y / 10
         repeat(10) { i ->
-            touch.dragBy(dy = dragDelta, duration = 100.milliseconds)
+            touch.dragBy(dy = dragDelta)
             waitForIdle()
 
             val currentBoxTop = boxRect.top
             val currentDiff = (currentBoxTop - previousBoxTop).value
 
-            // skip the first two iterations as we don't want to take into account the first drag
-            // position
+            // skip the first two iterations as we don't want to take into account the first drag position
             if (i > 1) {
                 try {
                     assertEquals(currentDiff, previousDiff, 5e-5f)
@@ -331,20 +333,18 @@ internal class ScrollTest {
 
         setContent {
             Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .height(screenSize.height - boxHeight + 1.dp)
-                            .background(Color.White)
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(screenSize.height - boxHeight + 1.dp)
+                    .background(Color.White)
                 )
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .height(boxHeight)
-                            .background(Color.Red)
-                            .onGloballyPositioned {
-                                boxRect = it.boundsInWindow().toDpRect(density)
-                            }
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(boxHeight)
+                    .background(Color.Red)
+                    .onGloballyPositioned {
+                        boxRect = it.boundsInWindow().toDpRect(density)
+                    }
                 )
             }
         }
@@ -355,14 +355,13 @@ internal class ScrollTest {
         val dragDelta = screenSize.center.y / 10
 
         repeat(10) { i ->
-            touch.dragBy(dy = -dragDelta, duration = 0.1.seconds)
+            touch.dragBy(dy = -dragDelta)
             waitForIdle()
 
             val currentBoxTop = boxRect.top
             val currentDiff = (currentBoxTop - previousBoxTop).value
 
-            // skip the first two iterations as we don't want to take into account the first drag
-            // position
+            // skip the first two iterations as we don't want to take into account the first drag position
             if (i > 1) {
                 try {
                     assertEquals(currentDiff, previousDiff, 5e-5f)
@@ -379,12 +378,11 @@ internal class ScrollTest {
         touch.up()
         waitForIdle()
         assertEquals(
-            expected =
-                DpRect(
-                    origin = DpOffset(x = 0.dp, y = screenSize.height - boxHeight),
-                    size = DpSize(width = screenSize.width, height = boxHeight),
-                ),
-            actual = boxRect,
+            expected = DpRect(
+                origin = DpOffset(x = 0.dp, y = screenSize.height - boxHeight),
+                size = DpSize(width = screenSize.width, height = boxHeight)
+            ),
+            actual = boxRect
         )
     }
 
@@ -398,26 +396,27 @@ internal class ScrollTest {
             Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
                 repeat(20) { index ->
                     Box(
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .height(boxHeight.dp)
-                                .background(if (index % 2 == 0) Color.Blue else Color.Red)
-                                .then(
-                                    if (index == 0) {
-                                        Modifier.onGloballyPositioned {
-                                            boxRect = it.boundsInWindow().toDpRect(density)
-                                        }
-                                    } else {
-                                        Modifier
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(boxHeight.dp)
+                            .background(if (index % 2 == 0) Color.Blue else Color.Red)
+                            .then(
+                                if (index == 0) {
+                                    Modifier.onGloballyPositioned {
+                                        boxRect = it.boundsInWindow().toDpRect(density)
                                     }
-                                )
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                 }
             }
         }
 
         // overscroll
-        val touch = touchDown(screenSize.center).dragBy(dy = boxHeight.dp)
+        val touch = touchDown(screenSize.center)
+            .dragBy(dy = boxHeight.dp)
 
         // rubber band effect is applied
         assertTrue(0.dp < boxRect.top && boxRect.top < boxHeight.dp)
@@ -425,7 +424,9 @@ internal class ScrollTest {
         assertEquals(0 * density.density, state.value.toFloat())
 
         // fling up
-        touch.dragBy(dy = -(boxHeight + 50).dp, duration = 100.milliseconds).up()
+        touch
+            .dragBy(dy = -(boxHeight + 50).dp)
+            .up()
 
         waitForIdle()
 
@@ -436,8 +437,8 @@ internal class ScrollTest {
     }
 
     /**
-     * Verifies that drag gestures smaller than the touch slop threshold don't trigger scrolling
-     * behavior in a vertically scrollable Column.
+     * Verifies that drag gestures smaller than the touch slop threshold
+     * don't trigger scrolling behavior in a vertically scrollable Column.
      */
     @Test
     fun testNotScrollingForSmallDrag() = runUIKitInstrumentedTest {
@@ -446,27 +447,27 @@ internal class ScrollTest {
 
         setContent {
             Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .height(100.dp)
-                            .background(Color.Red)
-                            .onGloballyPositioned {
-                                boxRect = it.boundsInWindow().toDpRect(density)
-                            }
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(100.dp)
+                    .background(Color.Red)
+                    .onGloballyPositioned { boxRect = it.boundsInWindow().toDpRect(density) }
                 )
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth().height(screenSize.height).background(Color.White)
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(screenSize.height)
+                    .background(Color.White)
                 )
             }
         }
+
 
         val dySmall = 5.dp
         assertTrue(dySmall.value < CUPERTINO_TOUCH_SLOP)
 
         // downward drag - overscroll
-        touchDown(screenSize.center).dragBy(dy = dySmall)
+        val downwardTouch = touchDown(screenSize.center)
+            .dragBy(dy = dySmall)
         waitForIdle()
 
         val initialBoxRect = DpRect(DpOffset.Zero, DpSize(screenSize.width, 100.dp))
@@ -475,13 +476,19 @@ internal class ScrollTest {
         assertEquals(0 * density.density, state.value.toFloat())
         assertEquals(initialBoxRect, boxRect)
 
+        downwardTouch.up()
+        waitForIdle()
+
         // upward drag - scroll
-        touchDown(screenSize.center).dragBy(dy = -dySmall)
+        val upwardTouch = touchDown(screenSize.center)
+            .dragBy(dy = -dySmall)
         waitForIdle()
 
         // expect no changes
         assertEquals(0 * density.density, state.value.toFloat())
         assertEquals(initialBoxRect, boxRect)
+
+        upwardTouch.up()
     }
 
     @Test
@@ -491,28 +498,31 @@ internal class ScrollTest {
 
         setContent {
             Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
-                Box(modifier = Modifier.fillMaxWidth().height(100.dp).background(Color.Green))
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .height(100.dp)
-                            .background(Color.Red)
-                            .onGloballyPositioned {
-                                boxRect = it.boundsInWindow().toDpRect(density)
-                            }
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(100.dp)
+                    .background(Color.Green)
+                )
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(100.dp)
+                    .background(Color.Red)
+                    .onGloballyPositioned { boxRect = it.boundsInWindow().toDpRect(density) }
                 )
             }
         }
 
-        val initialBoxRect =
-            DpRect(DpOffset(x = 0.dp, y = 100.dp), DpSize(screenSize.width, 100.dp))
+        val initialBoxRect = DpRect(DpOffset(x = 0.dp, y = 100.dp), DpSize(screenSize.width, 100.dp))
 
         assertEquals(initialBoxRect, boxRect)
 
-        touchDown(DpOffset(screenSize.center.x, 50.dp)).dragBy(dy = 50.dp)
+        val touch = touchDown(DpOffset(screenSize.center.x, 50.dp))
+            .dragBy(dy = 50.dp)
 
         waitForIdle()
         assertEquals(initialBoxRect, boxRect)
+
+        touch.up()
     }
 
     @Test
@@ -522,14 +532,11 @@ internal class ScrollTest {
 
         setContent {
             Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
-                Box(
-                    modifier =
-                        Modifier.fillMaxWidth()
-                            .height(screenSize.height)
-                            .background(Color.Green)
-                            .onGloballyPositioned {
-                                boxRect = it.boundsInWindow().toDpRect(density)
-                            }
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(screenSize.height)
+                    .background(Color.Green)
+                    .onGloballyPositioned { boxRect = it.boundsInWindow().toDpRect(density) }
                 )
             }
         }
@@ -538,32 +545,32 @@ internal class ScrollTest {
 
         assertEquals(initialBoxRect, boxRect)
 
-        touchDown(DpOffset(screenSize.center.x, 50.dp)).dragBy(dy = 50.dp)
+        val touch = touchDown(DpOffset(screenSize.center.x, 50.dp))
+            .dragBy(dy = 50.dp)
 
         waitForIdle()
         assertEquals(initialBoxRect, boxRect)
+
+        touch.up()
     }
 
     @Test
     fun testHorizontalScrollWithRTL() = runUIKitInstrumentedTest {
         val itemSize = 150
         val lazyRowState = LazyListState()
-        val totalScrollOffset = {
-            lazyRowState.firstVisibleItemIndex * itemSize +
-                lazyRowState.firstVisibleItemScrollOffset
-        }
+        val totalScrollOffset = { lazyRowState.firstVisibleItemIndex * itemSize + lazyRowState.firstVisibleItemScrollOffset }
 
         setContent {
             HorizontalScrollContent(
                 itemSize = itemSize.dp,
                 lazyRowState = lazyRowState,
-                layoutDirection = LayoutDirection.Rtl,
+                layoutDirection = LayoutDirection.Rtl
             )
         }
 
         touchDown(DpOffset(screenSize.center.x, 50.dp))
             .dragBy(dx = (150 + CUPERTINO_TOUCH_SLOP).dp)
-            .also { delay(500) }
+            .wait(50.milliseconds)
             .up()
 
         waitForIdle()
@@ -575,22 +582,19 @@ internal class ScrollTest {
     fun testHorizontalScrollWithLTR() = runUIKitInstrumentedTest {
         val itemSize = 150
         val lazyRowState = LazyListState()
-        val totalScrollOffset = {
-            lazyRowState.firstVisibleItemIndex * itemSize +
-                lazyRowState.firstVisibleItemScrollOffset
-        }
+        val totalScrollOffset = { lazyRowState.firstVisibleItemIndex * itemSize + lazyRowState.firstVisibleItemScrollOffset }
 
         setContent {
             HorizontalScrollContent(
                 itemSize = itemSize.dp,
                 lazyRowState = lazyRowState,
-                layoutDirection = LayoutDirection.Ltr,
+                layoutDirection = LayoutDirection.Ltr
             )
         }
 
         touchDown(DpOffset(screenSize.center.x, 50.dp))
             .dragBy(dx = -(150 + CUPERTINO_TOUCH_SLOP).dp)
-            .also { delay(500) }
+            .wait(50.milliseconds)
             .up()
 
         waitForIdle()
@@ -603,10 +607,7 @@ internal class ScrollTest {
         val itemSize = 150
         val itemCount = 20
         val lazyRowState = LazyListState()
-        val totalScrollOffset = {
-            lazyRowState.firstVisibleItemIndex * itemSize +
-                lazyRowState.firstVisibleItemScrollOffset
-        }
+        val totalScrollOffset = { lazyRowState.firstVisibleItemIndex * itemSize + lazyRowState.firstVisibleItemScrollOffset }
         var firstBoxRect = DpRectZero()
 
         setContent {
@@ -615,15 +616,12 @@ internal class ScrollTest {
                 itemCount = itemCount,
                 lazyRowState = lazyRowState,
                 layoutDirection = LayoutDirection.Rtl,
-                onFirstBoxGloballyPositioned = {
-                    firstBoxRect = it.boundsInWindow().toDpRect(density)
-                },
+                onFirstBoxGloballyPositioned = { firstBoxRect = it.boundsInWindow().toDpRect(density) }
             )
         }
 
-        val touch =
-            touchDown(DpOffset(screenSize.center.x, 50.dp))
-                .dragBy(dx = -(50 + CUPERTINO_TOUCH_SLOP).dp)
+        val touch = touchDown(DpOffset(screenSize.center.x, 50.dp))
+            .dragBy(dx = -(50 + CUPERTINO_TOUCH_SLOP).dp)
 
         assertTrue(firstBoxRect.right < screenSize.width)
         assertTrue(firstBoxRect.right > screenSize.width - 50.dp)
@@ -640,10 +638,7 @@ internal class ScrollTest {
     fun testHorizontalOverscrollWithLTR() = runUIKitInstrumentedTest {
         val itemSize = 150
         val lazyRowState = LazyListState()
-        val totalScrollOffset = {
-            lazyRowState.firstVisibleItemIndex * itemSize +
-                lazyRowState.firstVisibleItemScrollOffset
-        }
+        val totalScrollOffset = { lazyRowState.firstVisibleItemIndex * itemSize + lazyRowState.firstVisibleItemScrollOffset }
         var firstBoxRect = DpRectZero()
 
         setContent {
@@ -651,15 +646,12 @@ internal class ScrollTest {
                 itemSize = itemSize.dp,
                 lazyRowState = lazyRowState,
                 layoutDirection = LayoutDirection.Ltr,
-                onFirstBoxGloballyPositioned = {
-                    firstBoxRect = it.boundsInWindow().toDpRect(density)
-                },
+                onFirstBoxGloballyPositioned = { firstBoxRect = it.boundsInWindow().toDpRect(density) }
             )
         }
 
-        val touch =
-            touchDown(DpOffset(screenSize.center.x, 50.dp))
-                .dragBy(dx = (50 + CUPERTINO_TOUCH_SLOP).dp)
+        val touch = touchDown(DpOffset(screenSize.center.x, 50.dp))
+            .dragBy(dx = (50 + CUPERTINO_TOUCH_SLOP).dp)
 
         assertTrue(firstBoxRect.left > 0.dp)
         assertTrue(firstBoxRect.left < 50.dp)
@@ -674,212 +666,185 @@ internal class ScrollTest {
 
     @OptIn(ExperimentalForeignApi::class)
     @Test
-    fun testDragWithTouchStartInUIKitViewAndComposeView() =
-        runUIKitInstrumentedTestWithInterop { overlay ->
-            val state = ScrollState(0)
-            var boxRect = DpRectZero()
-            var labelRect = DpRectZero()
+    fun testDragWithTouchStartInUIKitViewAndComposeView() = runUIKitInstrumentedTestWithInterop { overlay ->
+        val state = ScrollState(0)
+        var boxRect = DpRectZero()
+        var labelRect = DpRectZero()
 
-            setContent {
-                Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
-                    Box(modifier = Modifier.fillMaxWidth().height(100.dp).background(Color.Blue))
+        setContent {
+            Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(100.dp)
+                    .background(Color.Blue)
+                )
 
-                    Box(
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .height(100.dp)
-                                .background(Color.Red)
-                                .onGloballyPositioned {
-                                    boxRect = it.boundsInWindow().toDpRect(density)
-                                }
-                                .testTag("Red Box")
-                    )
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(100.dp)
+                    .background(Color.Red)
+                    .onGloballyPositioned { boxRect = it.boundsInWindow().toDpRect(density) }
+                    .testTag("Red Box")
+                )
 
-                    UIKitView(
-                        factory = {
-                            val label = UILabel(frame = CGRectZero.readValue())
-                            label.text = "UIKit.UILabel"
-                            label.textColor = UIColor.blackColor
-                            label.backgroundColor = UIColor.redColor
-                            label
-                        },
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .height(200.dp)
-                                .onGloballyPositioned {
-                                    labelRect = it.boundsInWindow().toDpRect(density)
-                                }
-                                .testTag("UIKit.UILabel"),
-                        properties = UIKitInteropProperties(placedAsOverlay = overlay),
-                    )
+                UIKitView(
+                    factory = {
+                        val label = UILabel(frame = CGRectZero.readValue())
+                        label.text = "UIKit.UILabel"
+                        label.textColor = UIColor.blackColor
+                        label.backgroundColor = UIColor.redColor
+                        label
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp)
+                        .onGloballyPositioned { labelRect = it.boundsInWindow().toDpRect(density) }
+                        .testTag("UIKit.UILabel"),
+                    properties = UIKitInteropProperties(placedAsOverlay = overlay)
+                )
 
-                    Box(
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .height(screenSize.height)
-                                .background(Color.White)
-                    )
+                Box(modifier = Modifier
+                    .fillMaxWidth()
+                    .height(screenSize.height)
+                    .background(Color.White)
+                )
+            }
+        }
+
+        val initialBoxRect = boxRect.copy()
+        val initialLabelRect = labelRect.copy()
+
+        findNodeWithTag("UIKit.UILabel")
+            .touchDown()
+            .dragBy(dy = -(100 + CUPERTINO_TOUCH_SLOP).dp)
+            .wait(50.milliseconds)
+            .up()
+
+        waitForIdle()
+
+        assertEquals(DpRect(DpOffset(x = 0.dp, y = 0.dp), DpSize(screenSize.width, 100.dp)), boxRect)
+        assertEquals(DpRect(DpOffset(x = 0.dp, y = 100.dp), DpSize(screenSize.width, 200.dp)), labelRect)
+
+        findNodeWithTag("Red Box")
+            .touchDown()
+            .dragBy(dy = (100 + CUPERTINO_TOUCH_SLOP).dp)
+            .wait(50.milliseconds)
+            .up()
+
+        waitForIdle()
+
+        assertEquals(DpRect(DpOffset(x = 0.dp, y = 100.dp), DpSize(screenSize.width, 100.dp)), initialBoxRect)
+        assertEquals(DpRect(DpOffset(x = 0.dp, y = 200.dp), DpSize(screenSize.width, 200.dp)), initialLabelRect)
+    }
+
+    @Test
+    fun testUIKitScrollViewInsideComposeScrollView_DragFromUIKitScrollView() = runUIKitInstrumentedTestWithInterop { overlay ->
+        val state = ScrollState(0)
+        var uiScrollViewRect: () -> DpRect = { DpRectZero() }
+        var contentOffset: () -> DpOffset = { DpOffset.Zero }
+
+        setContent {
+            VerticalUIKitScrollInsideVerticalScroll(
+                placeUIKitViewAsOverlay = overlay,
+                state = state,
+                screenSize = screenSize,
+                density = density,
+                topContentHeight = 400.dp,
+                uiKitScrollViewHeight = 400.dp,
+                uiKitScrollViewRectInWindow = { uiScrollViewRect = it },
+                uiKitContentOffset = { contentOffset = it }
+            )
+        }
+
+        val initialUIScrollViewRect = uiScrollViewRect()
+
+        findNodeWithTag("UIKit.UIScrollView")
+            .touchDown()
+            .also {
+                // There is an issue on iOS < 15 where the simulated drag is not applied immediately.
+                if (!available(OS.Ios to OSVersion(16))) {
+                    delay(50.milliseconds)
                 }
             }
+            .dragBy(dy = -(250 + CUPERTINO_TOUCH_SLOP).dp)
+            .wait(50.milliseconds)
+            .up()
 
-            val initialBoxRect = boxRect.copy()
-            val initialLabelRect = labelRect.copy()
+        waitForIdle()
 
-            findNodeWithTag("UIKit.UILabel")
-                .touchDown()
-                .dragBy(dy = -(100 + CUPERTINO_TOUCH_SLOP).dp)
-                .also { delay(500) }
-                .up()
-
-            waitForIdle()
-
-            assertEquals(
-                DpRect(DpOffset(x = 0.dp, y = 0.dp), DpSize(screenSize.width, 100.dp)),
-                boxRect,
-            )
-            assertEquals(
-                DpRect(DpOffset(x = 0.dp, y = 100.dp), DpSize(screenSize.width, 200.dp)),
-                labelRect,
-            )
-
-            findNodeWithTag("Red Box")
-                .touchDown()
-                .dragBy(dy = (100 + CUPERTINO_TOUCH_SLOP).dp)
-                .also { delay(500) }
-                .up()
-
-            waitForIdle()
-
-            assertEquals(
-                DpRect(DpOffset(x = 0.dp, y = 100.dp), DpSize(screenSize.width, 100.dp)),
-                initialBoxRect,
-            )
-            assertEquals(
-                DpRect(DpOffset(x = 0.dp, y = 200.dp), DpSize(screenSize.width, 200.dp)),
-                initialLabelRect,
-            )
-        }
+        assertEquals(initialUIScrollViewRect, uiScrollViewRect())
+        assertEquals(DpOffset(x = 0.dp, y = 250.dp), contentOffset())
+    }
 
     @Test
-    fun testUIKitScrollViewInsideComposeScrollView_DragFromUIKitScrollView() =
-        runUIKitInstrumentedTestWithInterop { overlay ->
-            val state = ScrollState(0)
-            var uiScrollViewRect: () -> DpRect = { DpRectZero() }
-            var contentOffset: () -> DpOffset = { DpOffset.Zero }
+    fun testUIKitScrollViewInsideComposeScrollView_DragFromCompose() = runUIKitInstrumentedTestWithInterop { overlay ->
+        val state = ScrollState(0)
+        var uiScrollViewRect: () -> DpRect = { DpRectZero() }
+        var contentOffset: () -> DpOffset = { DpOffset.Zero }
 
-            setContent {
-                VerticalUIKitScrollInsideVerticalScroll(
-                    placeUIKitViewAsOverlay = overlay,
-                    state = state,
-                    screenSize = screenSize,
-                    density = density,
-                    topContentHeight = 400.dp,
-                    uiKitScrollViewHeight = 400.dp,
-                    uiKitScrollViewRectInWindow = { uiScrollViewRect = it },
-                    uiKitContentOffset = { contentOffset = it },
-                )
-            }
-
-            val initialUIScrollViewRect = uiScrollViewRect()
-
-            findNodeWithTag("UIKit.UIScrollView")
-                .touchDown()
-                .also {
-                    // There is an issue on iOS < 15 where the simulated drag is not applied
-                    // immediately.
-                    if (!available(OS.Ios to OSVersion(16))) {
-                        delay(100)
-                    }
-                }
-                .dragBy(dy = -(250 + CUPERTINO_TOUCH_SLOP).dp)
-                .also { delay(500) }
-                .up()
-
-            waitForIdle()
-
-            assertEquals(initialUIScrollViewRect, uiScrollViewRect())
-            assertEquals(DpOffset(x = 0.dp, y = 250.dp), contentOffset())
-        }
-
-    @OptIn(ExperimentalForeignApi::class)
-    @Test
-    fun testUIKitScrollViewInsideComposeScrollView_DragFromCompose() =
-        runUIKitInstrumentedTestWithInterop { overlay ->
-            val state = ScrollState(0)
-            var uiScrollViewRect: () -> DpRect = { DpRectZero() }
-            var contentOffset: () -> DpOffset = { DpOffset.Zero }
-
-            setContent {
-                VerticalUIKitScrollInsideVerticalScroll(
-                    placeUIKitViewAsOverlay = overlay,
-                    state = state,
-                    screenSize = screenSize,
-                    density = density,
-                    topContentHeight = 400.dp,
-                    uiKitScrollViewHeight = 400.dp,
-                    uiKitScrollViewRectInWindow = { uiScrollViewRect = it },
-                    uiKitContentOffset = { contentOffset = it },
-                )
-            }
-
-            findNodeWithTag("Top Box")
-                .touchDown()
-                .dragBy(dy = -(100 + CUPERTINO_TOUCH_SLOP).dp)
-                .also { delay(500) }
-                .up()
-
-            waitForIdle()
-
-            assertEquals(
-                DpRect(DpOffset(x = 0.dp, y = 300.dp), DpSize(screenSize.width, 400.dp)),
-                uiScrollViewRect(),
+        setContent {
+            VerticalUIKitScrollInsideVerticalScroll(
+                placeUIKitViewAsOverlay = overlay,
+                state = state,
+                screenSize = screenSize,
+                density = density,
+                topContentHeight = 400.dp,
+                uiKitScrollViewHeight = 400.dp,
+                uiKitScrollViewRectInWindow = { uiScrollViewRect = it },
+                uiKitContentOffset = { contentOffset = it }
             )
-            assertEquals(DpOffset.Zero, contentOffset())
         }
+
+        findNodeWithTag("Top Box")
+            .touchDown()
+            .dragBy(dy = -(100 + CUPERTINO_TOUCH_SLOP).dp)
+            .wait(50.milliseconds)
+            .up()
+
+        waitForIdle()
+
+        assertEquals(DpRect(DpOffset(x = 0.dp, y = 300.dp), DpSize(screenSize.width, 400.dp)), uiScrollViewRect())
+        assertEquals(DpOffset.Zero, contentOffset())
+    }
 
     @Test
-    fun testOverscrollForUIKitHorizontalScrollViewAtTop() =
-        runUIKitInstrumentedTestWithInterop { overlay ->
-            val state = ScrollState(0)
-            var uiKitViewRect: () -> DpRect = { DpRectZero() }
-            var contentOffset: () -> DpOffset = { DpOffset.Zero }
+    fun testOverscrollForUIKitHorizontalScrollViewAtTop() = runUIKitInstrumentedTestWithInterop { overlay ->
+        val state = ScrollState(0)
+        var uiKitViewRect: () -> DpRect = { DpRectZero() }
+        var contentOffset: () -> DpOffset = { DpOffset.Zero }
 
-            setContent {
-                VerticalScrollWithHorizontalUIKitScroll(
-                    placeUIKitViewAsOverlay = overlay,
-                    state = state,
-                    screenSize = screenSize,
-                    topContentHeight = 0.dp,
-                    uiKitScrollViewHeight = 200.dp,
-                    uiKitScrollViewRectInWindow = { uiKitViewRect = it },
-                    uiKitContentOffset = { contentOffset = it },
-                )
-            }
-
-            val initialUIKitViewRect = uiKitViewRect().copy()
-
-            assertEquals(
-                DpRect(DpOffset(x = 0.dp, y = 0.dp), DpSize(screenSize.width, 200.dp)),
-                initialUIKitViewRect,
+        setContent {
+            VerticalScrollWithHorizontalUIKitScroll(
+                placeUIKitViewAsOverlay = overlay,
+                state = state,
+                screenSize = screenSize,
+                topContentHeight = 0.dp,
+                uiKitScrollViewHeight = 200.dp,
+                uiKitScrollViewRectInWindow = { uiKitViewRect = it },
+                uiKitContentOffset = { contentOffset = it }
             )
-
-            val touch =
-                touchDown(DpOffset(screenSize.center.x, 100.dp))
-                    .dragBy(dy = (50 + CUPERTINO_TOUCH_SLOP).dp)
-
-            waitForIdle()
-
-            assertTrue(uiKitViewRect().top > 0.dp)
-            assertTrue(uiKitViewRect().top < (50 + CUPERTINO_TOUCH_SLOP).dp)
-
-            assertEquals(DpOffset(x = 0.dp, y = 0.dp), contentOffset())
-
-            touch.up()
-            waitForIdle()
-
-            assertEquals(initialUIKitViewRect, uiKitViewRect())
-            assertEquals(0 * density.density, state.value.toFloat())
         }
+
+        val initialUIKitViewRect = uiKitViewRect().copy()
+
+        assertEquals(DpRect(DpOffset(x = 0.dp, y = 0.dp), DpSize(screenSize.width, 200.dp)), initialUIKitViewRect)
+
+        val touch = touchDown(DpOffset(screenSize.center.x, 100.dp))
+            .dragBy(dy = (50 + CUPERTINO_TOUCH_SLOP).dp)
+
+        waitForIdle()
+
+        assertTrue(uiKitViewRect().top > 0.dp)
+        assertTrue(uiKitViewRect().top < (50 + CUPERTINO_TOUCH_SLOP).dp)
+
+        assertEquals(DpOffset(x = 0.dp, y = 0.dp), contentOffset())
+
+        touch.up()
+        waitForIdle()
+
+        assertEquals(initialUIKitViewRect, uiKitViewRect())
+        assertEquals(0 * density.density, state.value.toFloat())
+    }
 
     /**
      * Tests horizontal UIScrollView scrolling behavior when:
@@ -887,38 +852,37 @@ internal class ScrollTest {
      * - Drag gesture continues horizontally
      */
     @Test
-    fun testHorizontalUIScrollViewInComposeScroll_HorizontalDrag() =
-        runUIKitInstrumentedTestWithInterop { overlay ->
-            val state = ScrollState(0)
-            var uiKitViewRect: () -> DpRect = { DpRectZero() }
-            var contentOffset: () -> DpOffset = { DpOffset.Zero }
+    fun testHorizontalUIScrollViewInComposeScroll_HorizontalDrag() = runUIKitInstrumentedTestWithInterop { overlay ->
+        val state = ScrollState(0)
+        var uiKitViewRect: () -> DpRect = { DpRectZero() }
+        var contentOffset: () -> DpOffset = { DpOffset.Zero }
 
-            setContent {
-                VerticalScrollWithHorizontalUIKitScroll(
-                    placeUIKitViewAsOverlay = overlay,
-                    state = state,
-                    screenSize = screenSize,
-                    topContentHeight = 200.dp,
-                    uiKitScrollViewHeight = 200.dp,
-                    uiKitScrollViewRectInWindow = { uiKitViewRect = it },
-                    uiKitContentOffset = { contentOffset = it },
-                )
-            }
-
-            val initialUIKitViewRect = uiKitViewRect().copy()
-
-            findNodeWithTag("UIKit.UIScrollView")
-                .touchDown()
-                .dragBy(dx = -(50 + CUPERTINO_TOUCH_SLOP).dp)
-                .also { delay(500) }
-                .up()
-
-            waitForIdle()
-
-            assertEquals(0 * density.density, state.value.toFloat())
-            assertEquals(initialUIKitViewRect, uiKitViewRect())
-            assertEquals(DpOffset(x = 50.dp, y = 0.dp), contentOffset())
+        setContent {
+            VerticalScrollWithHorizontalUIKitScroll(
+                placeUIKitViewAsOverlay = overlay,
+                state = state,
+                screenSize = screenSize,
+                topContentHeight = 200.dp,
+                uiKitScrollViewHeight = 200.dp,
+                uiKitScrollViewRectInWindow = { uiKitViewRect = it },
+                uiKitContentOffset = { contentOffset = it }
+            )
         }
+
+        val initialUIKitViewRect = uiKitViewRect().copy()
+
+        findNodeWithTag("UIKit.UIScrollView")
+            .touchDown()
+            .dragBy(dx = -(50 + CUPERTINO_TOUCH_SLOP).dp)
+            .wait(50.milliseconds)
+            .up()
+
+        waitForIdle()
+
+        assertEquals(0 * density.density, state.value.toFloat())
+        assertEquals(initialUIKitViewRect, uiKitViewRect())
+        assertEquals(DpOffset(x = 50.dp, y = 0.dp), contentOffset())
+    }
 
     /**
      * Tests horizontal UIScrollView scrolling behavior when:
@@ -926,129 +890,116 @@ internal class ScrollTest {
      * - Drag gesture continues vertically
      */
     @Test
-    fun testHorizontalUIScrollViewInComposeVerticalScroll_VerticalDrag() =
-        runUIKitInstrumentedTestWithInterop { overlay ->
-            val state = ScrollState(0)
-            var uiKitViewRect: () -> DpRect = { DpRectZero() }
-            var contentOffset: () -> DpOffset = { DpOffset.Zero }
+    fun testHorizontalUIScrollViewInComposeVerticalScroll_VerticalDrag() = runUIKitInstrumentedTestWithInterop { overlay ->
+        val state = ScrollState(0)
+        var uiKitViewRect: () -> DpRect = { DpRectZero() }
+        var contentOffset: () -> DpOffset = { DpOffset.Zero }
 
-            setContent {
-                VerticalScrollWithHorizontalUIKitScroll(
-                    placeUIKitViewAsOverlay = overlay,
-                    state = state,
-                    screenSize = screenSize,
-                    topContentHeight = 200.dp,
-                    uiKitScrollViewHeight = 200.dp,
-                    uiKitScrollViewRectInWindow = { uiKitViewRect = it },
-                    uiKitContentOffset = { contentOffset = it },
-                )
-            }
-
-            findNodeWithTag("UIKit.UIScrollView")
-                .touchDown()
-                .dragBy(dy = -(50 + CUPERTINO_TOUCH_SLOP).dp)
-                .also { delay(500) }
-                .up()
-
-            waitForIdle()
-
-            assertEquals(50 * density.density, state.value.toFloat())
-            assertEquals(
-                DpRect(DpOffset(x = 0.dp, y = 150.dp), DpSize(screenSize.width, 200.dp)),
-                uiKitViewRect(),
+        setContent {
+            VerticalScrollWithHorizontalUIKitScroll(
+                placeUIKitViewAsOverlay = overlay,
+                state = state,
+                screenSize = screenSize,
+                topContentHeight = 200.dp,
+                uiKitScrollViewHeight = 200.dp,
+                uiKitScrollViewRectInWindow = { uiKitViewRect = it },
+                uiKitContentOffset = { contentOffset = it }
             )
-            assertEquals(DpOffset.Zero, contentOffset())
         }
 
+        findNodeWithTag("UIKit.UIScrollView")
+            .touchDown()
+            .dragBy(dy = -(50 + CUPERTINO_TOUCH_SLOP).dp)
+            .wait(50.milliseconds)
+            .up()
+
+        waitForIdle()
+
+        assertEquals(50 * density.density, state.value.toFloat())
+        assertEquals(DpRect(DpOffset(x = 0.dp, y = 150.dp), DpSize(screenSize.width, 200.dp)), uiKitViewRect())
+        assertEquals(DpOffset.Zero, contentOffset())
+    }
+
     /**
-     * Tests drag gestures that include both horizontal and vertical components when interacting
-     * with a horizontal UIKit scroll view embedded in a vertical Compose scroll container. Verifies
-     * proper gesture disambiguation and handling when:
+     * Tests drag gestures that include both horizontal and vertical
+     * components when interacting with a horizontal UIKit scroll view embedded in a vertical
+     * Compose scroll container. Verifies proper gesture disambiguation and handling when:
      * 1. Drag gestures change direction mid-interaction
      * 2. Mixed horizontal and vertical movements occur simultaneously
      * 3. Drag gestures extend beyond the bounds of the UIKit view
      */
     @Test
-    fun testHorizontalUIScrollViewInComposeVerticalScroll_MixedDrag() =
-        runUIKitInstrumentedTestWithInterop { overlay ->
-            val state = ScrollState(0)
-            var uiKitViewRect: () -> DpRect = { DpRectZero() }
-            var contentOffset: () -> DpOffset = { DpOffset.Zero }
+    fun testHorizontalUIScrollViewInComposeVerticalScroll_MixedDrag() = runUIKitInstrumentedTestWithInterop { overlay ->
+        val state = ScrollState(0)
+        var uiKitViewRect: () -> DpRect = { DpRectZero() }
+        var contentOffset: () -> DpOffset = { DpOffset.Zero }
 
-            setContent {
-                VerticalScrollWithHorizontalUIKitScroll(
-                    placeUIKitViewAsOverlay = overlay,
-                    state = state,
-                    screenSize = screenSize,
-                    topContentHeight = 200.dp,
-                    uiKitScrollViewHeight = 200.dp,
-                    uiKitScrollViewRectInWindow = { uiKitViewRect = it },
-                    uiKitContentOffset = { contentOffset = it },
-                )
-            }
-
-            touchDown(DpOffset(screenSize.center.x, 250.dp))
-                .dragBy(dx = -(50 + CUPERTINO_TOUCH_SLOP).dp, dy = -50.dp)
-                .dragBy(dx = 20.dp, dy = -50.dp)
-                .dragBy(dx = -70.dp, dy = 50.dp)
-                .dragBy(dy = -150.dp)
-                .also { delay(500) }
-                .up()
-
-            waitForIdle()
-
-            assertEquals(0 * density.density, state.value.toFloat())
-            assertEquals(
-                DpRect(DpOffset(x = 0.dp, y = 200.dp), DpSize(screenSize.width, 200.dp)),
-                uiKitViewRect(),
+        setContent {
+            VerticalScrollWithHorizontalUIKitScroll(
+                placeUIKitViewAsOverlay = overlay,
+                state = state,
+                screenSize = screenSize,
+                topContentHeight = 200.dp,
+                uiKitScrollViewHeight = 200.dp,
+                uiKitScrollViewRectInWindow = { uiKitViewRect = it },
+                uiKitContentOffset = { contentOffset = it }
             )
-            assertEquals(DpOffset(x = 100.dp, y = 0.dp), contentOffset())
         }
 
+        touchDown(DpOffset(screenSize.center.x, 250.dp))
+            .dragBy(dx = -(50 + CUPERTINO_TOUCH_SLOP).dp, dy = (-50).dp)
+            .dragBy(dx = 20.dp, dy = (-50).dp)
+            .dragBy(dx = (-70).dp, dy = 50.dp)
+            .dragBy(dy = (-150).dp)
+            .wait(50.milliseconds)
+            .up()
+
+        waitForIdle()
+
+        assertEquals(0 * density.density, state.value.toFloat())
+        assertEquals(DpRect(DpOffset(x = 0.dp, y = 200.dp), DpSize(screenSize.width, 200.dp)), uiKitViewRect())
+        assertEquals(DpOffset(x = 100.dp, y = 0.dp), contentOffset())
+    }
+
     /**
-     * Tests the resolution of ambiguous drag gestures between a horizontal UIKit scroll view and a
-     * vertical Compose scroll container. Specifically:
+     * Tests the resolution of ambiguous drag gestures between a horizontal UIKit scroll view
+     * and a vertical Compose scroll container. Specifically:
      * 1. When drag starts with primarily vertical movement, Compose scroll takes precedence
      * 2. Small horizontal movements during a primarily vertical drag don't trigger UIKit scroll
      * 3. Direction disambiguation happens early in the gesture
      */
     @Test
-    fun testHorizontalUIScrollViewInComposeVerticalScroll_VerticalAndSmallHorizontalDrag() =
-        runUIKitInstrumentedTestWithInterop { overlay ->
-            val state = ScrollState(0)
-            var uiKitViewRect: () -> DpRect = { DpRectZero() }
-            var contentOffset: () -> DpOffset = { DpOffset.Zero }
+    fun testHorizontalUIScrollViewInComposeVerticalScroll_VerticalAndSmallHorizontalDrag() = runUIKitInstrumentedTestWithInterop { overlay ->
+        val state = ScrollState(0)
+        var uiKitViewRect: () -> DpRect = { DpRectZero() }
+        var contentOffset: () -> DpOffset = { DpOffset.Zero }
 
-            setContent {
-                VerticalScrollWithHorizontalUIKitScroll(
-                    placeUIKitViewAsOverlay = overlay,
-                    state = state,
-                    screenSize = screenSize,
-                    topContentHeight = 200.dp,
-                    uiKitScrollViewHeight = 200.dp,
-                    uiKitScrollViewRectInWindow = { uiKitViewRect = it },
-                    uiKitContentOffset = { contentOffset = it },
-                )
-            }
-
-            findNodeWithTag("UIKit.UIScrollView")
-                .touchDown()
-                .dragBy(dx = -(5 + CUPERTINO_TOUCH_SLOP).dp, dy = -(50 + CUPERTINO_TOUCH_SLOP).dp)
-                .dragBy(dx = -50.dp, dy = -50.dp)
-                .also { delay(500) }
-                .up()
-
-            waitForIdle()
-
-            // verify that only Compose scroll state changed but UIScrollView content offset stayed
-            // the same
-            assertEquals(100 * density.density, state.value.toFloat())
-            assertEquals(
-                DpRect(DpOffset(x = 0.dp, y = 100.dp), DpSize(screenSize.width, 200.dp)),
-                uiKitViewRect(),
+        setContent {
+            VerticalScrollWithHorizontalUIKitScroll(
+                placeUIKitViewAsOverlay = overlay,
+                state = state,
+                screenSize = screenSize,
+                topContentHeight = 200.dp,
+                uiKitScrollViewHeight = 200.dp,
+                uiKitScrollViewRectInWindow = { uiKitViewRect = it },
+                uiKitContentOffset = { contentOffset = it }
             )
-            assertEquals(DpOffset.Zero, contentOffset())
         }
+
+        findNodeWithTag("UIKit.UIScrollView")
+            .touchDown()
+            .dragBy(dx = -(5 + CUPERTINO_TOUCH_SLOP).dp, dy = -(50 + CUPERTINO_TOUCH_SLOP).dp)
+            .dragBy(dx = (-50).dp, dy = (-50).dp)
+            .wait(50.milliseconds)
+            .up()
+
+        waitForIdle()
+
+        // verify that only Compose scroll state changed but UIScrollView content offset stayed the same
+        assertEquals(100 * density.density, state.value.toFloat())
+        assertEquals(DpRect(DpOffset(x = 0.dp, y = 100.dp), DpSize(screenSize.width, 200.dp)), uiKitViewRect())
+        assertEquals(DpOffset.Zero, contentOffset())
+    }
 
     @Test
     fun testMultiTouchScroll() = runUIKitInstrumentedTest {
@@ -1057,10 +1008,14 @@ internal class ScrollTest {
         setContent {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(modifier = Modifier.testTag("Row 1").horizontalScroll(state1)) {
-                    repeat(20) { Box(modifier = Modifier.size(200.dp)) }
+                    repeat(20) {
+                        Box(modifier = Modifier.size(200.dp))
+                    }
                 }
                 Row(modifier = Modifier.testTag("Row 2").horizontalScroll(state2)) {
-                    repeat(20) { Box(modifier = Modifier.size(200.dp)) }
+                    repeat(20) {
+                        Box(modifier = Modifier.size(200.dp))
+                    }
                 }
             }
         }
@@ -1072,9 +1027,11 @@ internal class ScrollTest {
 
         // Simulate simultaneous drag of two fingers
         repeat(2) {
-            tap1.dragBy(dx = (-25).dp, duration = (0.5).seconds)
-            tap2.dragBy(dx = (-50).dp, duration = (0.5).seconds)
+            tap1.dragBy(dx = (-25).dp)
+            tap2.dragBy(dx = (-50).dp)
         }
+
+        delay(50.milliseconds) // hold fingers to avoid fling
 
         tap1.up()
         tap2.up()
@@ -1089,41 +1046,47 @@ internal class ScrollTest {
     fun testScrollInModalViewController() = runUIKitInstrumentedTest {
         val scrollState = ScrollState(0)
 
-        setContent { Box(modifier = Modifier.fillMaxSize().background(Color.White)) }
+        setContent {
+            Box(modifier = Modifier.fillMaxSize().background(Color.White))
+        }
 
-        val modalVC =
-            ComposeHostingViewController(
-                configuration =
-                    ComposeUIViewControllerConfiguration().apply {
-                        enforceStrictPlistSanityCheck = false
-                    },
-                content = {
-                    Column(modifier = Modifier.fillMaxSize().verticalScroll(scrollState)) {
-                        repeat(20) { index ->
-                            Box(
-                                modifier =
-                                    Modifier.fillMaxWidth()
-                                        .height(200.dp)
-                                        .background(if (index % 2 == 0) Color.Red else Color.Blue)
-                            )
-                        }
+        val modalVC = ComposeHostingViewController(
+            configuration = ComposeUIViewControllerConfiguration().apply {
+                enforceStrictPlistSanityCheck = false
+            },
+            content = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                ) {
+                    repeat(20) { index ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(200.dp)
+                                .background(if (index % 2 == 0) Color.Red else Color.Blue)
+                        )
                     }
-                },
-            )
+                }
+            },
+        )
 
         var presented = false
 
-        viewController.presentViewController(modalVC, animated = false) { presented = true }
+        viewController.presentViewController(modalVC, animated = false) {
+            presented = true
+        }
 
         waitUntil("Modal view controller should be presented") { presented }
         modalVC.waitForIdle()
 
         // Perform 3 separate scroll gestures — each touchDown consumes slop independently
         val scrollAmount = 150.dp
-        repeat(3) { attempt ->
+        repeat(3) {
             touchDown(screenSize.center)
-                .dragBy(dy = -scrollAmount, duration = 100.milliseconds)
-                .wait(100.milliseconds)
+                .dragBy(dy = -scrollAmount)
+                .wait(50.milliseconds)
                 .up()
             modalVC.waitForIdle()
         }
@@ -1149,23 +1112,21 @@ internal class ScrollTest {
                     val scrollView = UIScrollView()
                     scrollView.setContentSize(CGSizeMake(10000.0, 100.0))
 
-                    val composeVC =
-                        ComposeHostingViewController(
-                            configuration =
-                                ComposeUIViewControllerConfiguration().apply {
-                                    enforceStrictPlistSanityCheck = false
-                                },
-                            content = {
-                                Box(modifier = Modifier.fillMaxSize().background(Color.LightGray)) {
-                                    Button(
-                                        onClick = { buttonClicked = true },
-                                        modifier = Modifier.align(Alignment.Center),
-                                    ) {
-                                        Text("Button")
-                                    }
+                    val composeVC = ComposeHostingViewController(
+                        configuration = ComposeUIViewControllerConfiguration().apply {
+                            enforceStrictPlistSanityCheck = false
+                        },
+                        content = {
+                            Box(modifier = Modifier.fillMaxSize().background(Color.LightGray)) {
+                                Button(
+                                    onClick = { buttonClicked = true },
+                                    modifier = Modifier.align(Alignment.Center)
+                                ) {
+                                    Text("Button")
                                 }
-                            },
-                        )
+                            }
+                        },
+                    )
                     parent.addChildViewController(composeVC)
                     scrollView.addSubview(composeVC.view)
                     composeVC.view.setFrame(CGRectMake(0.0, 0.0, 300.0, 100.0))
@@ -1185,18 +1146,19 @@ internal class ScrollTest {
 
         // Swipe left over the embedded button — should scroll UIScrollView, not click button
         touchDown(swipeCenter)
-            .dragBy(dx = -(100 + CUPERTINO_TOUCH_SLOP).dp, duration = 300.milliseconds)
+            .dragBy(dx = -(100 + CUPERTINO_TOUCH_SLOP).dp)
             .up()
         waitForIdle()
 
         assertTrue(
             scrollView.contentOffset.toDpOffset().x > 0.dp,
-            "UIScrollView should scroll horizontally on swipe",
+            "UIScrollView should scroll horizontally on swipe"
         )
         assertFalse(buttonClicked, "Button should NOT be clicked when swiping over it")
     }
 }
 
+@OptIn(ExperimentalForeignApi::class)
 @Composable
 private fun VerticalUIKitScrollInsideVerticalScroll(
     placeUIKitViewAsOverlay: Boolean,
@@ -1206,41 +1168,52 @@ private fun VerticalUIKitScrollInsideVerticalScroll(
     topContentHeight: Dp,
     uiKitScrollViewHeight: Dp,
     uiKitScrollViewRectInWindow: (() -> DpRect) -> Unit = {},
-    uiKitContentOffset: (() -> DpOffset) -> Unit = {},
+    uiKitContentOffset: (() -> DpOffset) -> Unit = { },
 ) {
     Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
         Box(
-            modifier =
-                Modifier.fillMaxWidth()
-                    .height(topContentHeight)
-                    .background(Color.Red)
-                    .testTag("Top Box")
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(topContentHeight)
+                .background(Color.Red)
+                .testTag("Top Box")
         )
 
         var scrollViewSize by mutableStateOf(DpSize.Zero)
         UIKitView(
             factory = {
                 val scrollView = UIScrollView()
-                scrollView.setContentSize(CGSizeMake(scrollViewSize.width.value.toDouble(), 1000.0))
+                scrollView.setContentSize(
+                    CGSizeMake(scrollViewSize.width.value.toDouble(), 1000.0)
+                )
                 scrollView.backgroundColor = UIColor.lightGrayColor
-                uiKitScrollViewRectInWindow({ scrollView.dpRectInWindow() })
-                uiKitContentOffset({ scrollView.contentOffset.toDpOffset() })
+                uiKitScrollViewRectInWindow { scrollView.dpRectInWindow() }
+                uiKitContentOffset { scrollView.contentOffset.toDpOffset() }
                 scrollView
             },
             update = { scrollView ->
-                scrollView.setContentSize(CGSizeMake(scrollViewSize.width.value.toDouble(), 1000.0))
+                scrollView.setContentSize(
+                    CGSizeMake(scrollViewSize.width.value.toDouble(), 1000.0)
+                )
             },
-            modifier =
-                Modifier.fillMaxWidth()
-                    .testTag("UIKit.UIScrollView")
-                    .height(uiKitScrollViewHeight)
-                    .onSizeChanged {
-                        scrollViewSize = with(density) { DpSize(it.width.toDp(), it.height.toDp()) }
-                    },
-            properties = UIKitInteropProperties(placedAsOverlay = placeUIKitViewAsOverlay),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("UIKit.UIScrollView")
+                .height(uiKitScrollViewHeight)
+                .onSizeChanged {
+                scrollViewSize = with(density) {
+                    DpSize(it.width.toDp(), it.height.toDp())
+                }
+            },
+            properties = UIKitInteropProperties(placedAsOverlay = placeUIKitViewAsOverlay)
         )
 
-        Box(modifier = Modifier.fillMaxWidth().height(screenSize.height).background(Color.White))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(screenSize.height)
+                .background(Color.White)
+        )
     }
 }
 
@@ -1254,31 +1227,41 @@ private fun VerticalScrollWithHorizontalUIKitScroll(
     uiKitScrollViewHeight: Dp,
     uiKitScrollViewContentWidth: Double = 5000.0,
     uiKitScrollViewRectInWindow: (() -> DpRect) -> Unit = {},
-    uiKitContentOffset: (() -> DpOffset) -> Unit = {},
+    uiKitContentOffset: (() -> DpOffset) -> Unit = { },
 ) {
     Column(modifier = Modifier.fillMaxSize().verticalScroll(state)) {
         if (topContentHeight > 0.dp) {
-            Box(modifier = Modifier.fillMaxWidth().height(topContentHeight).background(Color.Red))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(topContentHeight)
+                    .background(Color.Red)
+            )
         }
 
         UIKitView(
             factory = {
                 val scrollView = UIScrollView()
-                scrollView.setContentSize(
-                    CGSizeMake(uiKitScrollViewContentWidth, uiKitScrollViewHeight.value.toDouble())
-                )
+                scrollView.setContentSize(CGSizeMake(uiKitScrollViewContentWidth, uiKitScrollViewHeight.value.toDouble()))
                 scrollView.backgroundColor = UIColor.lightGrayColor
-                uiKitScrollViewRectInWindow({ scrollView.dpRectInWindow() })
-                uiKitContentOffset({ scrollView.contentOffset.toDpOffset() })
+                uiKitScrollViewRectInWindow { scrollView.dpRectInWindow() }
+                uiKitContentOffset { scrollView.contentOffset.toDpOffset() }
                 scrollView
             },
-            modifier =
-                Modifier.fillMaxWidth().height(uiKitScrollViewHeight).testTag("UIKit.UIScrollView"),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(uiKitScrollViewHeight)
+                .testTag("UIKit.UIScrollView"),
             update = {},
-            properties = UIKitInteropProperties(placedAsOverlay = placeUIKitViewAsOverlay),
+            properties = UIKitInteropProperties(placedAsOverlay = placeUIKitViewAsOverlay)
         )
 
-        Box(modifier = Modifier.fillMaxWidth().height(screenSize.height).background(Color.White))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(screenSize.height)
+                .background(Color.White)
+        )
     }
 }
 
@@ -1288,25 +1271,24 @@ private fun HorizontalScrollContent(
     itemCount: Int = 20,
     lazyRowState: LazyListState,
     layoutDirection: LayoutDirection,
-    onFirstBoxGloballyPositioned: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = {},
+    onFirstBoxGloballyPositioned: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = {}
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         Column(
             modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             LazyRow(modifier = Modifier.height(itemSize), state = lazyRowState) {
                 items(itemCount) {
                     Box(
-                        Modifier.size(itemSize, itemSize)
+                        Modifier
+                            .size(itemSize, itemSize)
                             .background(remember { Color(Random.nextInt()) })
                             .then(
-                                if (it == 0)
-                                    Modifier.onGloballyPositioned(onFirstBoxGloballyPositioned)
-                                else Modifier
+                                if (it == 0) Modifier.onGloballyPositioned(onFirstBoxGloballyPositioned) else Modifier
                             )
                     ) {
-                        Text("Text ${it}")
+                        Text("Text $it")
                     }
                 }
             }

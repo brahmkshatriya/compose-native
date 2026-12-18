@@ -18,6 +18,7 @@ package androidx.compose.ui.scrollcapture
 
 import android.content.Context
 import android.graphics.Rect
+import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -35,11 +36,17 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
+import androidx.compose.ui.platform.isComposeScrollCaptureInProgress
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ScrollAxisRange
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.horizontalScrollAxisRange
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.scrollByOffset
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.verticalScrollAxisRange
@@ -205,6 +212,50 @@ class ScrollCaptureTest {
 
         val targets = captureTester.findCaptureTargets()
         assertThat(targets).isEmpty()
+    }
+
+    @Test
+    fun search_doesNotFindTarget_whenUnderClearAndSetSemantics() = captureTester.runTest {
+        captureTester.setContent {
+            Box(Modifier.clearAndSetSemantics {}) { TestVerticalScrollable(size = 10) }
+        }
+
+        val targets = captureTester.findCaptureTargets()
+        assertThat(targets).isEmpty()
+    }
+
+    @Test
+    fun search_findsTarget_whenSiblingOfClearAndSetSemantics() = captureTester.runTest {
+        captureTester.setContent {
+            Column {
+                Box(Modifier.clearAndSetSemantics {}) { TestVerticalScrollable(size = 20) }
+                TestVerticalScrollable(size = 10)
+            }
+        }
+
+        val targets = captureTester.findCaptureTargets()
+        assertThat(targets).hasSize(1)
+        assertThat(targets.single().localVisibleRect.height()).isEqualTo(10)
+    }
+
+    @Test
+    fun search_findsTarget_underMergingNodeWithSyntheticChildren() = captureTester.runTest {
+        // A merging node with a content description and a role gets synthetic accessibility
+        // children, which have no layout of their own.
+        captureTester.setContent {
+            Box(
+                Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = "container"
+                    role = Role.Button
+                }
+            ) {
+                TestVerticalScrollable(size = 10)
+            }
+        }
+
+        val targets = captureTester.findCaptureTargets()
+        assertThat(targets).hasSize(1)
+        assertThat(targets.single().localVisibleRect.height()).isEqualTo(10)
     }
 
     @Test
@@ -499,6 +550,42 @@ class ScrollCaptureTest {
         rule.awaitIdle()
         assertThat(isScrollCaptureInProgressValue).isFalse()
     }
+
+    @OptIn(ExperimentalComposeUiHostApi::class)
+    @Test
+    fun isComposeScrollCaptureInProgress_onNonComposeAncestor_setsLocalInNestedComposeView() =
+        captureTester.runTest {
+            var isScrollCaptureInProgressValue = false
+            lateinit var host: FrameLayout
+
+            class ChildComposeView(context: Context) : AbstractComposeView(context) {
+                @Composable
+                override fun Content() {
+                    isScrollCaptureInProgressValue = LocalScrollCaptureInProgress.current
+                }
+            }
+            captureTester.setContent {
+                AndroidView({ context ->
+                    FrameLayout(context).also {
+                        host = it
+                        it.addView(ChildComposeView(context))
+                    }
+                })
+            }
+
+            rule.awaitIdle()
+            assertThat(host.isComposeScrollCaptureInProgress).isFalse()
+            assertThat(isScrollCaptureInProgressValue).isFalse()
+
+            rule.runOnUiThread { host.isComposeScrollCaptureInProgress = true }
+            rule.awaitIdle()
+            assertThat(host.isComposeScrollCaptureInProgress).isTrue()
+            assertThat(isScrollCaptureInProgressValue).isTrue()
+
+            rule.runOnUiThread { host.isComposeScrollCaptureInProgress = false }
+            rule.awaitIdle()
+            assertThat(isScrollCaptureInProgressValue).isFalse()
+        }
 
     /** A component that publishes all the right semantics to be considered a scrollable. */
     @Composable

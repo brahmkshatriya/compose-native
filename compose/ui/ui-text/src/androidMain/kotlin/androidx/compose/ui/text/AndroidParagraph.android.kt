@@ -27,9 +27,13 @@ import android.text.Spanned
 import android.text.TextUtils
 import androidx.annotation.IntRange
 import androidx.annotation.VisibleForTesting
+import androidx.collection.MutableFloatList
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.AndroidPath
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Canvas
@@ -168,7 +172,6 @@ internal class AndroidParagraph(
      * 1. Soft wrapping is disabled.
      * 2. The text does not contain any explicit newlines.
      * 3. No baseline shift is applied (which would force `StaticLayout` anyway).
-     * 4. The global optimization flag is enabled.
      */
     private var applyLineHeightOptimization: Boolean = false
 
@@ -194,9 +197,7 @@ internal class AndroidParagraph(
                 android.text.style.LineHeightSpan::class.java
             ) == true
         applyLineHeightOptimization =
-            AndroidComposeUiTextFlags.isSingleLineLineHeightOptimizationEnabled &&
-                paragraphIntrinsics.style.lineHeight.isSpecified &&
-                !hasLineHeightStyleSpan
+            paragraphIntrinsics.style.lineHeight.isSpecified && !hasLineHeightStyleSpan
 
         val style = paragraphIntrinsics.style
 
@@ -223,19 +224,21 @@ internal class AndroidParagraph(
                 )
         }
 
-        val alignment = toLayoutAlign(style.textAlign)
+        val textAlign = style.textAlign
+        val alignment = toLayoutAlign(textAlign)
 
         val justificationMode =
-            when (style.textAlign) {
+            when (textAlign) {
                 TextAlign.Justify -> JUSTIFICATION_MODE_INTER_WORD
                 else -> DEFAULT_JUSTIFICATION_MODE
             }
 
         val hyphens = toLayoutHyphenationFrequency(style.paragraphStyle.hyphens)
 
-        val breakStrategy = toLayoutBreakStrategy(style.lineBreak.strategy)
-        val lineBreakStyle = toLayoutLineBreakStyle(style.lineBreak.strictness)
-        val lineBreakWordStyle = toLayoutLineBreakWordStyle(style.lineBreak.wordBreak)
+        val lineBreak = style.lineBreak
+        val breakStrategy = toLayoutBreakStrategy(lineBreak.strategy)
+        val lineBreakStyle = toLayoutLineBreakStyle(lineBreak.strictness)
+        val lineBreakWordStyle = toLayoutLineBreakWordStyle(lineBreak.wordBreak)
 
         val ellipsize =
             when (overflow) {
@@ -521,6 +524,22 @@ internal class AndroidParagraph(
         }
     }
 
+    internal fun fillRangeBoundingBoxes(
+        startOffset: Int,
+        endOffset: Int,
+        paragraphTop: Float,
+        target: MutableFloatList,
+    ) {
+        layout.fillRangeBoundingBoxes(
+            startOffset = startOffset,
+            endOffset = endOffset,
+            paragraphTop = paragraphTop,
+            applyLineHeightOptimization = applyLineHeightOptimization,
+            resolvedLineHeight = resolvedLineHeight,
+            target = target,
+        )
+    }
+
     override fun getPathForRange(start: Int, end: Int): Path {
         requirePrecondition(start in 0..end && end <= charSequence.length) {
             "start($start) or end($end) is out of range [0..${charSequence.length}]," +
@@ -763,15 +782,15 @@ internal class AndroidParagraph(
     private fun calculateLineHeight(style: TextStyle) {
         if (applyLineHeightOptimization && !resolvedLineHeight.isNaN()) {
             val diff = resolvedLineHeight - layout.height
-            val mode = style.lineHeightStyle?.mode ?: LineHeightStyle.Default.mode
+            val lineHeightStyle = style.lineHeightStyle
+            val mode = lineHeightStyle?.mode ?: LineHeightStyle.Default.mode
 
-            val trim = style.lineHeightStyle?.trim ?: LineHeightStyle.Default.trim
+            val trim = lineHeightStyle?.trim ?: LineHeightStyle.Default.trim
             val trimTop = trim.trimsFirstLineTop
             val trimBottom = !layout.didExceedMaxLines && trim.trimsLastLineBottom
 
             val topRatio =
-                style.lineHeightStyle?.alignment?.topRatio
-                    ?: LineHeightStyle.Default.alignment.topRatio
+                lineHeightStyle?.alignment?.topRatio ?: LineHeightStyle.Default.alignment.topRatio
 
             val ascentRatio =
                 when {
@@ -910,5 +929,60 @@ private fun TextGranularity.toLayoutTextGranularity(): Int {
         TextGranularity.Character -> TEXT_GRANULARITY_CHARACTER
         TextGranularity.Word -> TEXT_GRANULARITY_WORD
         else -> TEXT_GRANULARITY_CHARACTER
+    }
+}
+
+internal actual fun Paragraph.fillRangeBoundingBoxes(
+    startOffset: Int,
+    endOffset: Int,
+    paragraphTop: Float,
+    target: MutableFloatList,
+) {
+    if (this is AndroidParagraph) {
+        fillRangeBoundingBoxes(
+            startOffset = startOffset,
+            endOffset = endOffset,
+            paragraphTop = paragraphTop,
+            target = target,
+        )
+    }
+}
+
+internal actual fun Path.addClockwiseRect(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+) {
+    if (this is AndroidPath) {
+        internalPath.addRect(left, top, right, bottom, android.graphics.Path.Direction.CW)
+    } else {
+        addRect(Rect(left, top, right, bottom), Path.Direction.Clockwise)
+    }
+}
+
+internal actual fun Path.addClockwiseRoundRect(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    radiusX: Float,
+    radiusY: Float,
+) {
+    if (this is AndroidPath) {
+        internalPath.addRoundRect(
+            left,
+            top,
+            right,
+            bottom,
+            radiusX,
+            radiusY,
+            android.graphics.Path.Direction.CW,
+        )
+    } else {
+        addRoundRect(
+            RoundRect(left, top, right, bottom, CornerRadius(radiusX, radiusY)),
+            Path.Direction.Clockwise,
+        )
     }
 }

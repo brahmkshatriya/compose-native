@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -188,6 +189,8 @@ public fun rememberScrollFieldState(itemCount: Int, index: Int = 0): ScrollField
  *   interactions with the scroll field.
  * @param field the composable used to render each item in the wheel. Each item is centered in its
  *   slot. Content taller than the slot isn't clipped and overlaps the neighboring items.
+ *
+ * @material3expressive
  */
 @Composable
 public fun ScrollField(
@@ -252,11 +255,8 @@ internal fun ScrollFieldImpl(
         userScrollEnabled = enabled,
         modifier =
             modifier
-                .indication(
-                    interactionSource,
-                    @OptIn(ExperimentalMaterial3Api::class)
-                    ripple(focusRingShape = ScrollFieldDefaults.shape),
-                )
+                .clip(ScrollFieldDefaults.shape)
+                .indication(interactionSource, ripple(focusRingShape = ScrollFieldDefaults.shape))
                 .background(
                     color = if (enabled) colors.containerColor else colors.disabledContainerColor,
                     shape = ScrollFieldDefaults.shape,
@@ -306,7 +306,7 @@ internal fun ScrollFieldImpl(
             modifier =
                 Modifier.fillMaxHeight()
                     .focusProperties { canFocus = false }
-                    .clickable(enabled = enabled) {
+                    .clickable(interactionSource = null, indication = null, enabled = enabled) {
                         scope.launch { state.animateScrollToOption(index) }
                     }
                     .semantics { selected = isSelected }

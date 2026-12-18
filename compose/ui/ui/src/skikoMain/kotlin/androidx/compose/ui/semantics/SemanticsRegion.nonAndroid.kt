@@ -20,13 +20,41 @@ import androidx.compose.ui.unit.IntRect
 
 private class SemanticRegionImpl : SemanticsRegion {
     private var rect: IntRect? = null
+    private var currentBoundsLeft = 0
+    private var currentBoundsTop = 0
+    private var currentBoundsRight = 0
+    private var currentBoundsBottom = 0
 
-    override fun set(rect: IntRect) {
-        this.rect = if (rect.left < rect.right && rect.top < rect.bottom) rect else null
+    override fun set(left: Int, top: Int, right: Int, bottom: Int) {
+        rect = if (left < right && top < bottom) IntRect(left, top, right, bottom) else null
     }
 
-    override val bounds: IntRect
-        get() = rect ?: IntRect.Zero
+    override fun updateBounds() {
+        val current = rect
+        if (current != null) {
+            currentBoundsLeft = current.left
+            currentBoundsTop = current.top
+            currentBoundsRight = current.right
+            currentBoundsBottom = current.bottom
+        } else {
+            currentBoundsLeft = 0
+            currentBoundsTop = 0
+            currentBoundsRight = 0
+            currentBoundsBottom = 0
+        }
+    }
+
+    override val boundsLeft: Int
+        get() = currentBoundsLeft
+
+    override val boundsTop: Int
+        get() = currentBoundsTop
+
+    override val boundsRight: Int
+        get() = currentBoundsRight
+
+    override val boundsBottom: Int
+        get() = currentBoundsBottom
 
     override val isEmpty: Boolean
         get() = rect == null
@@ -40,23 +68,21 @@ private class SemanticRegionImpl : SemanticsRegion {
                     return false
                 }
         set(
-            IntRect(
-                left = maxOf(a.left, b.left),
-                top = maxOf(a.top, b.top),
-                right = minOf(a.right, b.right),
-                bottom = minOf(a.bottom, b.bottom),
-            )
+            left = maxOf(a.left, b.left),
+            top = maxOf(a.top, b.top),
+            right = minOf(a.right, b.right),
+            bottom = minOf(a.bottom, b.bottom),
         )
         return rect != null
     }
 
-    override fun difference(rect: IntRect): Boolean {
+    override fun difference(left: Int, top: Int, right: Int, bottom: Int): Boolean {
         val current = this.rect ?: return false
         if (
-            rect.left <= current.left &&
-                rect.top <= current.top &&
-                rect.right >= current.right &&
-                rect.bottom >= current.bottom
+            left <= current.left &&
+                top <= current.top &&
+                right >= current.right &&
+                bottom >= current.bottom
         ) {
             this.rect = null
             return false

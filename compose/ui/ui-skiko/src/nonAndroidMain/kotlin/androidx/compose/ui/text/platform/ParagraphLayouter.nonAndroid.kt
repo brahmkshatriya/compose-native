@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.text.platform
 
+import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isUnspecified
@@ -24,7 +25,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawStyle
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
@@ -44,8 +47,8 @@ import org.jetbrains.skia.paragraph.Paragraph as SkParagraph
 internal expect fun getUnresolvedSymbolsRegistry(): UnresolvedSymbolsRegistry?
 
 /**
- * The purpose of this class is to store already built paragraph and pass it between different
- * internal entities (from PlatformParagraphIntrinsics to PlatformParagraph).
+ * The purpose of this class is to store already built paragraph and pass it between
+ * different internal entities (from PlatformParagraphIntrinsics to PlatformParagraph).
  *
  * An alternative to passing and reusing existed paragraph is to build it again, but it is 2.5x
  * slower.
@@ -54,10 +57,12 @@ internal expect fun getUnresolvedSymbolsRegistry(): UnresolvedSymbolsRegistry?
  *
  * Tests:
  *
- * val text = (1..100000).joinToString(" ") reusedParagraph.layout(300f): 116.848500ms
+ * val text = (1..100000).joinToString(" ")
+ * reusedParagraph.layout(300f): 116.848500ms
  * builder.build().layout(300f): 288.302300ms
  *
- * text = (1..10000).joinToString(" ") reusedParagraph.layout(300f): 10.004400ms
+ * text = (1..10000).joinToString(" ")
+ * reusedParagraph.layout(300f): 10.004400ms
  * builder.build().layout(300f): 23.421500ms
  */
 @OptIn(InternalComposeApi::class)
@@ -72,20 +77,21 @@ internal class ParagraphLayouter(
     private val onFontStale: () -> Unit,
     fontResolutions: ParagraphFontResolutions,
 ) {
-    private val builder =
-        ParagraphBuilder(
-            fontFamilyResolver = fontFamilyResolver,
-            text = text,
-            textStyle = style,
-            annotations = annotations,
-            placeholders = placeholders,
-            density = density,
-            textDirection = textDirection,
-            fontResolutions = fontResolutions,
-        )
+    private val builder = ParagraphBuilder(
+        fontFamilyResolver = fontFamilyResolver,
+        text = text,
+        textStyle = style,
+        annotations = annotations,
+        placeholders = placeholders,
+        density = density,
+        textDirection = textDirection,
+        fontResolutions = fontResolutions,
+    )
     private var paragraphCache: SkParagraph? = null
-    private var updateForeground = false
     private var width: Float = Float.NaN
+    @VisibleForTesting
+    var needsForegroundUpdate = false
+        private set
 
     private val unresolvedSymbolsRegistry = getUnresolvedSymbolsRegistry()
     private var unresolvedCodepoints = IntArray(0)
@@ -104,106 +110,140 @@ internal class ParagraphLayouter(
             }
         }
 
-    private val unresolvedSymbolsRegistryListener =
-        object : UnresolvedSymbolsRegistry.Listener {
-            override fun onNewFontInstalled() {
-                invalidateParagraph()
-                onFontStale()
-            }
+    private val unresolvedSymbolsRegistryListener = object : UnresolvedSymbolsRegistry.Listener {
+        override fun onNewFontInstalled() {
+            invalidateParagraph()
+            onFontStale()
         }
+    }
 
-    val defaultFont
-        get() = builder.defaultFont
-
-    val textStyle
-        get() = builder.textStyle
-
-    val bullets
-        get() = builder.bullets
-
-    val density
-        get() = builder.density
-
-    val firstLineIndentPx
-        get() = builder.firstLineIndentPx
+    val defaultFont get() = builder.defaultFont
+    val textStyle get() = builder.textStyle
+    val bullets get() = builder.bullets
+    val density get() = builder.density
+    val firstLineIndentPx get() = builder.firstLineIndentPx
+    val offsetMapping get() = builder.offsetMapping
 
     private fun invalidateParagraph(onlyForeground: Boolean = false) {
         // skia's updateForegroundPaint applies the same style to every span,
         // so if we have any, we need to rebuild the entire paragraph :'(
         if (onlyForeground && builder.annotations.isEmpty()) {
-            updateForeground = true
+            needsForegroundUpdate = true
         } else {
             paragraphCache = null
         }
     }
 
+    /**
+     * Invalidates the paragraph after a change to the text's foreground.
+     *
+     * Decorations (e.g. underlines) take [decorationColor] when the paragraph is built, and skia's
+     * `updateForegroundPaint` doesn't change them, so if it changes on decorated text, the
+     * paragraph needs to be rebuilt.
+     */
+    private fun invalidateParagraph(previousDecorationColor: Color) {
+        val isDecorationColorChanged = !builder.textStyle.textDecoration.sameValueAs(null) &&
+            decorationColor != previousDecorationColor
+        invalidateParagraph(onlyForeground = !isDecorationColorChanged)
+    }
+
     internal fun emptyLineMetrics(paragraph: SkParagraph): Array<LineMetrics> =
         builder.emptyLineMetrics(paragraph)
 
-    fun setParagraphStyle(maxLines: Int, ellipsis: String) {
-        if (builder.maxLines != maxLines || builder.ellipsis != ellipsis) {
+    fun setParagraphStyle(
+        maxLines: Int,
+        ellipsis: String
+    ) {
+        if (builder.maxLines != maxLines ||
+            builder.ellipsis != ellipsis
+        ) {
             builder.maxLines = maxLines
             builder.ellipsis = ellipsis
             invalidateParagraph()
         }
     }
 
-    fun setColor(color: Color) {
+    fun setColor(
+        color: Color,
+    ) {
         val actualColor = color.takeOrElse { builder.textStyle.color }
         if (builder.textStyle.color != actualColor) {
-            builder.textStyle = builder.textStyle.copy(color = actualColor)
-            invalidateParagraph(onlyForeground = true)
+            val previousDecorationColor = decorationColor
+            builder.textStyle = builder.textStyle.copy(
+                color = actualColor,
+            )
+            invalidateParagraph(previousDecorationColor)
         }
     }
 
-    fun setBrush(brush: Brush?, brushSize: Size, alpha: Float) {
+    /**
+     * The color decorations take: the text color, or the color of a [SolidColor] brush.
+     * Unspecified for a [ShaderBrush].
+     *
+     * Computed the same way the paragraph builder computes the color it gives decorations.
+     */
+    private val decorationColor: Color
+        get() = builder.textStyle.toSpanStyle().toParagraphTextForegroundStyle().color
+
+    fun setBrush(
+        brush: Brush?,
+        brushSize: Size,
+        alpha: Float,
+    ) {
         val actualSize = builder.brushSize
-        if (
-            builder.textStyle.brush != brush ||
-                actualSize.isUnspecified ||
-                !actualSize.width.sameValueAs(brushSize.width) ||
-                !actualSize.height.sameValueAs(brushSize.height) ||
-                !builder.textStyle.alpha.sameValueAs(alpha)
+        if (builder.textStyle.brush != brush ||
+            actualSize.isUnspecified ||
+            !actualSize.width.sameSizeAs(brushSize.width) ||
+            !actualSize.height.sameSizeAs(brushSize.height) ||
+            !builder.textStyle.alpha.sameAlphaAs(alpha)
         ) {
-            builder.textStyle = builder.textStyle.copy(brush = brush, alpha = alpha)
+            val previousDecorationColor = decorationColor
+            builder.textStyle = builder.textStyle.copy(
+                brush = brush,
+                alpha = alpha,
+            )
             builder.brushSize = brushSize
-            invalidateParagraph(onlyForeground = true)
+            invalidateParagraph(previousDecorationColor)
         }
     }
 
-    fun setBrushSize(brushSize: Size) {
+    fun setBrushSize(
+        brushSize: Size,
+    ) {
         if (builder.brushSize != brushSize) {
             builder.brushSize = brushSize
 
             // [brushSize] requires only for shader recreation and does not require re-layout,
             // but we have to invalidate it because it's backed into skia's paragraph.
             // Since it affects only [ShaderBrush] we can keep the cache if it's not used.
-            if (
-                builder.textStyle.brush is ShaderBrush ||
-                    builder.annotations.fastAny {
-                        // TODO(ivan): Verify that we need only [SpanStyle] here
-                        val spanStyle = it.item as? SpanStyle
-                        spanStyle?.brush is ShaderBrush
-                    }
-            ) {
+            if (builder.textStyle.brush is ShaderBrush ||
+                builder.annotations.fastAny {
+                    // TODO(ivan): Verify that we need only [SpanStyle] here
+                    val spanStyle = it.item as? SpanStyle
+                    spanStyle?.brush is ShaderBrush
+                }) {
                 invalidateParagraph(onlyForeground = true)
             }
         }
     }
 
-    fun setTextStyle(shadow: Shadow?, textDecoration: TextDecoration?) {
-        if (
-            !builder.textStyle.shadow.sameValueAs(shadow) ||
-                !builder.textStyle.textDecoration.sameValueAs(textDecoration)
+    fun setTextStyle(
+        shadow: Shadow?,
+        textDecoration: TextDecoration?,
+    ) {
+        if (!builder.textStyle.shadow.sameValueAs(shadow) ||
+            !builder.textStyle.textDecoration.sameValueAs(textDecoration)
         ) {
-            builder.textStyle =
-                builder.textStyle.copy(shadow = shadow, textDecoration = textDecoration)
+            builder.textStyle = builder.textStyle.copy(
+                shadow = shadow,
+                textDecoration = textDecoration,
+            )
             invalidateParagraph()
         }
     }
 
     fun setDrawStyle(drawStyle: DrawStyle?) {
-        if (builder.drawStyle != drawStyle) {
+        if (!builder.drawStyle.sameValueAs(drawStyle)) {
             builder.drawStyle = drawStyle
             invalidateParagraph(onlyForeground = true)
         }
@@ -220,16 +260,16 @@ internal class ParagraphLayouter(
         var paragraph = paragraphCache
         return if (paragraph != null) {
             var layoutRequired = false
-            if (updateForeground) {
+            if (needsForegroundUpdate) {
                 builder.updateForegroundPaint(paragraph)
-                updateForeground = false
+                needsForegroundUpdate = false
 
                 // Skia caches everything internally, so to actually apply it
                 // markDirty + layout is required.
                 paragraph.markDirty()
                 layoutRequired = true
             }
-            if (!this.width.sameValueAs(width)) {
+            if (!this.width.sameSizeAs(width)) {
                 this.width = width
                 layoutRequired = true
             }
@@ -242,15 +282,25 @@ internal class ParagraphLayouter(
             paragraph.layout(width)
             paragraphCache = paragraph
             unresolvedCodepoints = paragraph.unresolvedCodepoints
-            updateForeground = false
+            needsForegroundUpdate = false
             paragraph
         }
     }
 }
 
-private fun Shadow?.sameValueAs(other: Shadow?) = (this ?: Shadow.None) == (other ?: Shadow.None)
+private fun Shadow?.sameValueAs(other: Shadow?) =
+    (this ?: Shadow.None) == (other ?: Shadow.None)
+
+// null is painted the same as Fill, see ParagraphTextPaint.setDrawStyle
+private fun DrawStyle?.sameValueAs(other: DrawStyle?) =
+    (this ?: Fill) == (other ?: Fill)
 
 private fun TextDecoration?.sameValueAs(other: TextDecoration?) =
     (this ?: TextDecoration.None) == (other ?: TextDecoration.None)
 
-private fun Float.sameValueAs(other: Float) = abs(this - other) < 0.00001f
+private fun Float.sameSizeAs(other: Float) =
+    abs(this - other) < 0.00001f
+
+// NaN is used as "unspecified" in several places, for example in TextStyle constructor.
+private fun Float.sameAlphaAs(other: Float) =
+    (isNaN() && other.isNaN()) || abs(this - other) < 0.00001f
