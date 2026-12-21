@@ -19,6 +19,7 @@
 
 package androidx.navigationevent
 
+import androidx.annotation.VisibleForTesting
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -36,13 +37,19 @@ import org.w3c.dom.Window
  * This implementation uses the browser's History API to synchronize the application's internal
  * navigation state with the browser's history stack.
  */
-internal class BrowserInput(
+@ExperimentalNavigationEventApi
+public class BrowserInput
+@VisibleForTesting
+internal constructor(
     private val window: WindowCompat,
-    private val coroutineDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    private val coroutineDispatcher: CoroutineDispatcher,
 ) : NavigationEventInput() {
 
     /** Creates a [BrowserInput] for the given [window]. */
-    constructor(window: Window) : this(WindowCompat(window))
+    public constructor(
+        window: Window,
+        coroutineDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    ) : this(WindowCompat(window), coroutineDispatcher)
 
     private var coroutineScope: CoroutineScope? = null
 
@@ -90,10 +97,22 @@ internal class BrowserInput(
         // (e.g., the back button) into application-level navigation events.
         coroutineScope!!.launch { window.popStateEvents.collect { onPopState(it) } }
 
-        // Seed the current history entry with an initial index of 0. This index tracks the
-        // application's relative position in the browser's history stack, allowing us to
-        // determine the direction and distance of navigation during popstate events.
-        window.replaceState(0.toJsNumber())
+        // Attempt to recover the index from the browser's history state (e.g., after a page
+        // refresh). If no state exists, seed it with 0.
+        val currentState = window.state
+        val recoveredIndex = (currentState as? JsNumber)?.toInt()
+
+        if (recoveredIndex != null) {
+            browserIndex = recoveredIndex
+            logicalHistorySize = recoveredIndex + 1
+            pushedHistorySize = recoveredIndex + 1
+        } else {
+            // TODO(mgalhardo): Blindly replacing the state with a primitive number overwrites
+            //  any existing application state stored in history.state. We should instead use
+            //  a wrapper JS object and merge our navigation index property (e.g., { __index: 0 })
+            //  with the existing state to preserve app data.
+            window.replaceState(0.toJsNumber())
+        }
     }
 
     /**
@@ -180,13 +199,19 @@ internal class BrowserInput(
             window.go(pushedHistorySize - 1 - browserIndex)
 
             for (i in pushedHistorySize until newSize) {
-                window.pushState(i.toJsNumber())
+                val info = newHistory.mergedHistory[i]
+                window.pushState(i.toJsNumber(), url = info.url)
+                info.title?.let { window.title = it }
             }
 
             window.go(newIndex - (newSize - 1))
 
             pushedHistorySize = newSize
         }
+
+        val currentInfo = newHistory.mergedHistory[newIndex]
+        currentInfo.title?.let { window.title = it }
+        window.replaceState(newIndex.toJsNumber(), url = currentInfo.url)
 
         browserIndex = newIndex
         logicalHistorySize = newSize
