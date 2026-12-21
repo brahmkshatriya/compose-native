@@ -6,30 +6,119 @@ internal fun ModuleComponentSelector.isNativeRedirectImplementation(): Boolean =
     isNativeRedirectImplementation(group, module)
 
 internal fun ModuleComponentSelector.nativeRedirectImplementationCoordinateOrNull(): String? =
-    nativeRedirectImplementationCoordinateOrNull(group, module)
+    nativeRedirectImplementationCoordinateOrNull(group, module, version)
 
 internal fun ModuleComponentSelector.webRedirectImplementationCoordinateOrNull(): String? =
-    webRedirectImplementationCoordinateOrNull(group, module)
+    webRedirectImplementationCoordinateOrNull(group, module, version)
 
-internal fun nativeRedirectImplementationCoordinateOrNull(group: String, module: String): String? {
+internal fun nativeRedirectImplementationCoordinateOrNull(
+    group: String,
+    module: String,
+    requestedVersion: String? = null,
+): String? {
     val rootModule = module.withoutRedirectPlatformSuffix()
     val family = redirectImplementationFamilyOrNull(group) ?: return null
     if (!isNativeRedirectImplementation(group, rootModule)) return null
-    return redirectImplementationCoordinate(family, module)
+    return redirectImplementationCoordinate(family, group, module, requestedVersion)
 }
 
-internal fun webRedirectImplementationCoordinateOrNull(group: String, module: String): String? {
+internal fun webRedirectImplementationCoordinateOrNull(
+    group: String,
+    module: String,
+    requestedVersion: String? = null,
+): String? {
     val rootModule = module.withoutRedirectPlatformSuffix()
     val family = redirectImplementationFamilyOrNull(group) ?: return null
     if (!isWebRedirectImplementation(group, rootModule)) return null
-    return redirectImplementationCoordinate(family, module)
+    return redirectImplementationCoordinate(family, group, module, requestedVersion)
 }
 
-private fun redirectImplementationCoordinate(family: String, module: String): String? {
-    val version = ComposeNativeUpstreamVersions.androidx(family) ?: return null
+private fun redirectImplementationCoordinate(
+    family: String,
+    requestedGroup: String,
+    module: String,
+    requestedVersion: String?,
+): String? {
+    val floorVersion = ComposeNativeUpstreamVersions.androidx(family) ?: return null
     val upstreamGroup =
         if (family == "compose") ANDROIDX_COMPOSE_RUNTIME_GROUP else "androidx.$family"
-    return "$upstreamGroup:$module:$version"
+    val normalizedRequested = requestedVersion?.let(::plainExactVersionOrNull)
+    val resolvedVersion =
+        if (
+            requestedGroup == upstreamGroup &&
+                normalizedRequested != null &&
+                compareUpstreamVersions(normalizedRequested, floorVersion) > 0
+        ) {
+            normalizedRequested
+        } else {
+            floorVersion
+        }
+    return "$upstreamGroup:$module:$resolvedVersion"
+}
+
+private fun plainExactVersionOrNull(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || ',' in trimmed || '(' in trimmed || ')' in trimmed) return null
+    val unwrapped =
+        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+            trimmed.substring(1, trimmed.length - 1).trim()
+        } else {
+            trimmed
+        }
+    return unwrapped.takeIf { it.isNotEmpty() && '[' !in it && ']' !in it }
+}
+
+internal fun compareUpstreamVersions(first: String, second: String): Int {
+    if (first == second) return 0
+    val (firstCore, firstQual) = splitVersionParts(first)
+    val (secondCore, secondQual) = splitVersionParts(second)
+    val maxCore = maxOf(firstCore.size, secondCore.size)
+    for (index in 0 until maxCore) {
+        val diff = firstCore.getOrElse(index) { 0 }.compareTo(secondCore.getOrElse(index) { 0 })
+        if (diff != 0) return diff
+    }
+    if (firstQual == secondQual) return 0
+    if (firstQual == null) return 1
+    if (secondQual == null) return -1
+    return compareQualifiers(firstQual, secondQual)
+}
+
+private fun splitVersionParts(version: String): Pair<List<Int>, String?> {
+    val dashIndex = version.indexOf('-')
+    val coreText = if (dashIndex >= 0) version.substring(0, dashIndex) else version
+    val qualifier = if (dashIndex >= 0) version.substring(dashIndex + 1).lowercase() else null
+    val core = coreText.split('.').map { it.toIntOrNull() ?: 0 }
+    return core to qualifier
+}
+
+private fun compareQualifiers(first: String, second: String): Int {
+    val firstTokens = tokenizeQualifier(first)
+    val secondTokens = tokenizeQualifier(second)
+    val count = minOf(firstTokens.size, secondTokens.size)
+    for (index in 0 until count) {
+        val a = firstTokens[index]
+        val b = secondTokens[index]
+        val aNum = a.toIntOrNull()
+        val bNum = b.toIntOrNull()
+        val diff =
+            if (aNum != null && bNum != null) aNum.compareTo(bNum) else a.compareTo(b)
+        if (diff != 0) return diff
+    }
+    return firstTokens.size.compareTo(secondTokens.size)
+}
+
+private fun tokenizeQualifier(qualifier: String): List<String> {
+    val tokens = mutableListOf<String>()
+    var idx = 0
+    while (idx < qualifier.length) {
+        val start = idx
+        val isDigit = qualifier[idx].isDigit()
+        while (idx < qualifier.length && qualifier[idx].isDigit() == isDigit) {
+            idx++
+        }
+        tokens.add(qualifier.substring(start, idx))
+    }
+    return tokens
 }
 
 private fun redirectImplementationFamilyOrNull(group: String): String? =

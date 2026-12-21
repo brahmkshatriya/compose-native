@@ -17,6 +17,8 @@
 package androidx.compose.ui.platform
 
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.window.PlatformNotificationBackend
+import androidx.compose.ui.window.PlatformProgressJobBackend
 
 /** Desktop services supplied by the active Kotlin/Native window host. */
 @InternalComposeUiApi
@@ -136,6 +138,10 @@ object NativeDesktopPlatformServicesRegistry {
     /** Installs [services], or clears the active services when `null`. */
     fun install(services: NativeDesktopPlatformServices?) {
         this.services = services
+        if (services == null) {
+            PlatformNotificationBackend.clear()
+            PlatformProgressJobBackend.clear()
+        }
     }
 
     internal fun current(): NativeDesktopPlatformServices? = services

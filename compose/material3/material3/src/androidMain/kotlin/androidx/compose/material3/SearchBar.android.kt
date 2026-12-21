@@ -20,9 +20,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
 
 @Composable
 internal actual fun getWindowContainerHeight(): Dp =
     // TODO(b/372046254): [LocalConfiguration] shouldn't be used for layout calculation.
     //  Replace to `WindowInfo.containerSize` once available
     LocalConfiguration.current.screenHeightDp.dp
+
+internal actual fun dockedSearchBarPopupProperties(properties: PopupProperties): PopupProperties =
+    properties

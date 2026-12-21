@@ -43,7 +43,6 @@ import org.gradle.kotlin.dsl.withType
 import org.jetbrains.androidx.build.ComposePlatforms
 import org.jetbrains.androidx.build.configureForkWebTarget
 import org.jetbrains.androidx.build.isJetBrainsAppleNativeOnlyPublication
-import org.jetbrains.androidx.build.isJetBrainsForkRootPublication
 import org.jetbrains.androidx.build.isJetBrainsMacosNativeOnlyPublication
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
@@ -751,7 +750,10 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
     fun watchosArm32(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? =
         potentiallyRedirecting("watchosArm32") {
             supportedPlatforms.add(PlatformIdentifier.WATCHOS_ARM_32)
-            if (project.enableMac() && composePlatformEnabled(ComposePlatforms.WatchosArm32)) {
+            if (
+                project.enableMac() &&
+                    requestedComposePlatforms?.any { it.name == "WatchosArm32" } != false
+            ) {
                 kotlinExtension.watchosArm32 { block?.execute(this) }
             } else {
                 null
@@ -945,7 +947,6 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
      */
     private fun <T> potentiallyRedirecting(targetName: String, create: () -> T): T {
         val redirectScope = redirectCoordinate ?: return create()
-        if (project.isJetBrainsForkRootPublication()) return create()
         if (project.isJetBrainsMacosNativeOnlyPublication() && targetName.startsWith("macos")) {
             return create()
         }

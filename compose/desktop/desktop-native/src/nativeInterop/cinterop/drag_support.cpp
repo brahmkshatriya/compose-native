@@ -107,6 +107,48 @@ void kwin_shadow_unset(org_kde_kwin_shadow_manager *manager, wl_surface *surface
         wl_proxy_get_version(reinterpret_cast<wl_proxy *>(manager)), 0, surface);
 }
 
+struct xdg_activation_v1;
+struct xdg_activation_token_v1;
+
+extern const wl_interface xdg_activation_token_v1_interface;
+
+static const wl_interface *xdg_activation_types[] = {
+    &xdg_activation_token_v1_interface,
+    nullptr,
+    &wl_surface_interface,
+};
+
+static const wl_message xdg_activation_v1_requests[] = {
+    {"destroy", "", xdg_activation_types},
+    {"get_activation_token", "n", xdg_activation_types + 0},
+    {"activate", "so", xdg_activation_types + 1},
+};
+
+extern const wl_interface xdg_activation_v1_interface = {
+    "xdg_activation_v1", 1, 3, xdg_activation_v1_requests, 0, nullptr,
+};
+
+extern const wl_interface xdg_activation_token_v1_interface = {
+    "xdg_activation_token_v1", 1, 0, nullptr, 0, nullptr,
+};
+
+void xdg_activation_v1_activate_surface(
+    xdg_activation_v1 *activation,
+    const char *token,
+    wl_surface *surface
+) {
+    wl_proxy_marshal_flags(
+        reinterpret_cast<wl_proxy *>(activation), 2, nullptr,
+        wl_proxy_get_version(reinterpret_cast<wl_proxy *>(activation)), 0, token, surface);
+}
+
+void xdg_activation_v1_destroy_proxy(xdg_activation_v1 *activation) {
+    wl_proxy_marshal_flags(
+        reinterpret_cast<wl_proxy *>(activation), 0, nullptr,
+        wl_proxy_get_version(reinterpret_cast<wl_proxy *>(activation)),
+        WL_MARSHAL_FLAG_DESTROY);
+}
+
 char *copy_string(const char *value) {
     if (!value) return nullptr;
     const size_t length = std::strlen(value) + 1;
@@ -145,6 +187,7 @@ struct WaylandContext {
     wl_data_device *device = nullptr;
     wl_data_source *source = nullptr;
     org_kde_kwin_shadow_manager *shadow_manager = nullptr;
+    xdg_activation_v1 *activation = nullptr;
     wl_surface *icon_surface = nullptr;
     wl_buffer *icon_buffer = nullptr;
     void *icon_data = nullptr;
@@ -152,6 +195,7 @@ struct WaylandContext {
     wl_surface *entered_surface = nullptr;
     wl_surface *source_surface = nullptr;
     uint32_t serial = 0;
+    uint32_t button_serial = 0;
     std::string text;
     std::string uri_list;
     bool active = false;
@@ -256,11 +300,16 @@ bool create_shadow_buffer(
     return true;
 }
 
-void destroy_window_shadow(WindowShadow *window_shadow, bool unset) {
+void destroy_window_shadow(WindowShadow *window_shadow, bool unset, bool commit_surface) {
     if (unset && window_shadow->context && window_shadow->context->shadow_manager &&
         window_shadow->surface) {
         kwin_shadow_unset(window_shadow->context->shadow_manager, window_shadow->surface);
-        wl_surface_commit(window_shadow->surface);
+        if (commit_surface) {
+            wl_surface_commit(window_shadow->surface);
+        }
+        if (window_shadow->context->display) {
+            wl_display_flush(window_shadow->context->display);
+        }
     }
     if (window_shadow->shadow) kwin_shadow_destroy(window_shadow->shadow);
     for (auto &buffer : window_shadow->buffers) destroy_shadow_buffer(&buffer);
@@ -422,18 +471,18 @@ bool install_x11_window_shadow(SDL_Window *window, Display *display, Window xwin
     return true;
 }
 
-void remove_window_shadow(SDL_Window *window) {
+void remove_window_shadow(SDL_Window *window, bool commit_surface) {
     remove_x11_window_shadow(window);
     auto iterator = std::find_if(
         window_shadows.begin(), window_shadows.end(),
         [window](const auto &entry) { return entry.first == window; });
     if (iterator == window_shadows.end()) return;
-    destroy_window_shadow(iterator->second, true);
+    destroy_window_shadow(iterator->second, true, commit_surface);
     window_shadows.erase(iterator);
 }
 
-bool install_window_shadow(SDL_Window *window) {
-    remove_window_shadow(window);
+bool install_window_shadow(SDL_Window *window, bool commit_surface) {
+    remove_window_shadow(window, commit_surface);
     const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
     Display *x11_display = static_cast<Display *>(SDL_GetPointerProperty(
         properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
@@ -473,7 +522,7 @@ bool install_window_shadow(SDL_Window *window) {
         if (!window_shadow->shadow || !create_shadow_buffer(
                 context, &window_shadow->buffers[index], widths[index], heights[index],
                 horizontal[index], vertical[index])) {
-            destroy_window_shadow(window_shadow, false);
+            destroy_window_shadow(window_shadow, false, false);
             return false;
         }
     }
@@ -485,7 +534,9 @@ bool install_window_shadow(SDL_Window *window) {
         kwin_shadow_set_offset(window_shadow->shadow, opcode, padding);
     }
     kwin_shadow_request(window_shadow->shadow, 0);
-    wl_surface_commit(surface);
+    if (commit_surface) {
+        wl_surface_commit(surface);
+    }
     wl_display_flush(display);
     window_shadows.emplace_back(window, window_shadow);
     return true;
@@ -639,7 +690,10 @@ void pointer_leave(void *data, wl_pointer *, uint32_t, wl_surface *surface) {
 void pointer_motion(void *, wl_pointer *, uint32_t, wl_fixed_t, wl_fixed_t) {}
 void pointer_button(void *data, wl_pointer *, uint32_t serial, uint32_t, uint32_t, uint32_t state) {
     WaylandContext *context = static_cast<WaylandContext *>(data);
-    if (state == WL_POINTER_BUTTON_STATE_PRESSED) context->serial = serial;
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        context->serial = serial;
+        context->button_serial = serial;
+    }
 }
 void pointer_axis(void *, wl_pointer *, uint32_t, uint32_t, wl_fixed_t) {}
 void pointer_frame(void *, wl_pointer *) {}
@@ -699,6 +753,12 @@ void registry_global(void *data, wl_registry *registry, uint32_t name, const cha
                 name,
                 &org_kde_kwin_shadow_manager_interface,
                 std::min(version, 2u)));
+    } else if (
+        std::strcmp(interface, xdg_activation_v1_interface.name) == 0 &&
+        !context->activation
+    ) {
+        context->activation = static_cast<xdg_activation_v1 *>(
+            wl_registry_bind(registry, name, &xdg_activation_v1_interface, 1u));
     }
 }
 void registry_remove(void *, wl_registry *, uint32_t) {}
@@ -745,6 +805,7 @@ void wayland_destroy_context(WaylandContext *context) {
             wl_proxy_destroy(proxy);
         }
     }
+    if (context->activation) xdg_activation_v1_destroy_proxy(context->activation);
     if (context->registry) wl_registry_destroy(context->registry);
 }
 
@@ -1348,6 +1409,10 @@ int kplatform_window_allow_drawing_inside_title_bar(void *raw_window, int allow)
     return 1;
 }
 
+int kplatform_window_set_native_caption_buttons_visible(void *, int) {
+    return 0;
+}
+
 int kplatform_window_get_title_bar_metrics(
     void *,
     int *caption_button_width,
@@ -1355,6 +1420,20 @@ int kplatform_window_get_title_bar_metrics(
 ) {
     if (caption_button_width) *caption_button_width = 0;
     if (title_bar_height) *title_bar_height = 0;
+    return 0;
+}
+
+int kplatform_window_get_native_caption_buttons_bounds(
+    void *,
+    int *x,
+    int *y,
+    int *width,
+    int *height
+) {
+    if (x) *x = 0;
+    if (y) *y = 0;
+    if (width) *width = 0;
+    if (height) *height = 0;
     return 0;
 }
 
@@ -1374,16 +1453,23 @@ int kplatform_window_set_shadow(void *raw_window, int enabled) {
     SDL_Window *window = static_cast<SDL_Window *>(raw_window);
     if (!window) return 0;
     if (!enabled) {
-        remove_window_shadow(window);
+        remove_window_shadow(window, false);
         return 1;
     }
-    // Reinstalling an existing shadow tears the compositor's custom shadow down and creates a new
-    // one. Keep the installed shadow unless the caller explicitly requests a refresh.
+    const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
+    wl_surface *surface = static_cast<wl_surface *>(SDL_GetPointerProperty(
+        properties, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr));
+    // Reinstalling an existing shadow on the same surface tears down KWin's shadow needlessly.
+    // Stage shadow changes without an out-of-band wl_surface_commit so KWin applies the shadow
+    // atomically with the upcoming frame buffer swap.
     auto iterator = std::find_if(
         window_shadows.begin(), window_shadows.end(),
         [window](const auto &entry) { return entry.first == window; });
-    if (iterator != window_shadows.end()) return 1;
-    return install_window_shadow(window) ? 1 : 0;
+    if (iterator != window_shadows.end() &&
+        (!surface || iterator->second->surface == surface)) {
+        return 1;
+    }
+    return install_window_shadow(window, false) ? 1 : 0;
 }
 
 int kplatform_window_refresh_shadow(void *raw_window) {
@@ -1394,19 +1480,83 @@ int kplatform_window_refresh_shadow(void *raw_window) {
         properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
     const Window xwindow = static_cast<Window>(SDL_GetNumberProperty(
         properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
-    if (x11_display && xwindow != None) return install_window_shadow(window) ? 1 : 0;
+    if (x11_display && xwindow != None) return install_window_shadow(window, true) ? 1 : 0;
     auto iterator = std::find_if(
         window_shadows.begin(), window_shadows.end(),
         [window](const auto &entry) { return entry.first == window; });
-    if (iterator == window_shadows.end()) return install_window_shadow(window) ? 1 : 0;
+    if (iterator == window_shadows.end()) return install_window_shadow(window, true) ? 1 : 0;
 
     // KWin applies the surface shadow state before handling the surface commit that removes the
     // server-side decoration. Wait until that commit has been processed, then recreate the shadow
     // so KWin evaluates it while the window is already client-decorated.
     WaylandContext *context = iterator->second->context;
     if (!context || wl_display_roundtrip(context->display) < 0) return 0;
-    remove_window_shadow(window);
-    return install_window_shadow(window) ? 1 : 0;
+    remove_window_shadow(window, true);
+    return install_window_shadow(window, true) ? 1 : 0;
+}
+
+int kplatform_window_activate(void *raw_window) {
+    SDL_Window *window = static_cast<SDL_Window *>(raw_window);
+    if (!window) return 0;
+    const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
+    wl_display *display = static_cast<wl_display *>(SDL_GetPointerProperty(
+        properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr));
+    wl_surface *surface = static_cast<wl_surface *>(SDL_GetPointerProperty(
+        properties, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr));
+    if (display && surface) {
+        auto context_iterator = std::find_if(
+            wayland_contexts.begin(), wayland_contexts.end(),
+            [display](WaylandContext *context) { return context->display == display; });
+        const char *tray_token = std::getenv("KTNATIVE_XDG_ACTIVATION_TOKEN");
+        const char *env_token = std::getenv("XDG_ACTIVATION_TOKEN");
+        const char *token = (tray_token && *tray_token) ? tray_token : env_token;
+        if (context_iterator != wayland_contexts.end() &&
+            (*context_iterator)->activation && token && *token) {
+            xdg_activation_v1_activate_surface((*context_iterator)->activation, token, surface);
+            wl_display_flush(display);
+            if (tray_token && *tray_token) unsetenv("KTNATIVE_XDG_ACTIVATION_TOKEN");
+            else unsetenv("XDG_ACTIVATION_TOKEN");
+            return 1;
+        }
+    }
+    return SDL_RaiseWindow(window) ? 1 : 0;
+}
+
+int kplatform_window_supports_interactive_move(void *raw_window) {
+    SDL_Window *window = static_cast<SDL_Window *>(raw_window);
+    if (!window) return 0;
+    const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
+    wl_display *display = static_cast<wl_display *>(SDL_GetPointerProperty(
+        properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr));
+    void *xdg_toplevel = SDL_GetPointerProperty(
+        properties, SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_POINTER, nullptr);
+    if (!display || !xdg_toplevel) return 0;
+    auto context_iterator = std::find_if(
+        wayland_contexts.begin(), wayland_contexts.end(),
+        [display](WaylandContext *context) { return context->display == display; });
+    return (context_iterator != wayland_contexts.end() && (*context_iterator)->seat) ? 1 : 0;
+}
+
+int kplatform_window_begin_move(void *raw_window) {
+    SDL_Window *window = static_cast<SDL_Window *>(raw_window);
+    if (!window) return 0;
+    const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
+    wl_display *display = static_cast<wl_display *>(SDL_GetPointerProperty(
+        properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr));
+    void *xdg_toplevel = SDL_GetPointerProperty(
+        properties, SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_POINTER, nullptr);
+    if (!display || !xdg_toplevel) return 0;
+    auto context_iterator = std::find_if(
+        wayland_contexts.begin(), wayland_contexts.end(),
+        [display](WaylandContext *context) { return context->display == display; });
+    if (context_iterator == wayland_contexts.end()) return 0;
+    WaylandContext *context = *context_iterator;
+    const uint32_t serial = context->button_serial ? context->button_serial : context->serial;
+    if (!context->seat || !serial) return 0;
+    auto *proxy = reinterpret_cast<wl_proxy *>(xdg_toplevel);
+    wl_proxy_marshal_flags(proxy, 5, nullptr, wl_proxy_get_version(proxy), 0, context->seat, serial);
+    wl_display_flush(display);
+    return 1;
 }
 
 int kplatform_window_set_title_bar_color(

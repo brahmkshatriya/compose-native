@@ -153,17 +153,19 @@ internal fun String.isDesktopNativePublicationMetadataTask(): Boolean =
 
 private const val SKIKO_MODULE = "skiko"
 
-private const val DEFAULT_NATIVE_SKIKO_VERSION = "0.158.0-alpha02"
+private const val DEFAULT_NATIVE_SKIKO_VERSION = "0.158.0"
 
 private val NATIVE_SKIKO_BASE_MODULES = setOf("skiko", "skiko-ganesh", "skiko-platform")
+private val NATIVE_SKIKO_MACOS_ONLY_BASE_MODULES = setOf("skiko-gpu", "skiko-ganesh-gpu-provider")
 
 private val NATIVE_SKIKO_MODULES =
-    NATIVE_SKIKO_BASE_MODULES.flatMap { base ->
-            listOf(base) + DESKTOP_NATIVE_TARGETS.map { "$base-${it.konanName.replace("_", "")}" }
-        }
-        .toSet()
+    (NATIVE_SKIKO_BASE_MODULES.flatMap { base ->
+        listOf(base) + DESKTOP_NATIVE_TARGETS.map { "$base-${it.konanName.replace("_", "")}" }
+    } + NATIVE_SKIKO_MACOS_ONLY_BASE_MODULES.flatMap { base ->
+        listOf(base, "$base-macosx64", "$base-macosarm64")
+    }).toSet()
 
 private val NATIVE_SKIKO_DEPENDENCY_REGEX =
     Regex(
-        """(?s)("group"\s*:\s*")(?:org\.jetbrains|dev\.brahmkshatriya)\.skiko("\s*,\s*"module"\s*:\s*"(?:skiko|skiko-ganesh|skiko-platform)"\s*,\s*"version"\s*:\s*\{\s*"(?:requires|strictly)"\s*:\s*")[^"]+(")"""
+        """(?s)("group"\s*:\s*")(?:org\.jetbrains|dev\.brahmkshatriya)\.skiko("\s*,\s*"module"\s*:\s*"(?:skiko|skiko-ganesh|skiko-platform|skiko-gpu|skiko-ganesh-gpu-provider)"\s*,\s*"version"\s*:\s*\{\s*"(?:requires|strictly)"\s*:\s*")[^"]+(")"""
     )

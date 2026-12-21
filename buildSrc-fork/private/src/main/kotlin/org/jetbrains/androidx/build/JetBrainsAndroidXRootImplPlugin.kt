@@ -218,7 +218,7 @@ private fun Project.configureComposeNativeSkikoResolution() {
     val nativeSkikoGroup =
         providers.gradleProperty("compose.native.skiko.group").orElse("dev.brahmkshatriya.skiko")
     val nativeSkikoVersion =
-        providers.gradleProperty("compose.native.skiko.version").orElse("0.158.0-alpha02")
+        providers.gradleProperty("compose.native.skiko.version").orElse("0.158.0")
 
     val desktopNativeRequested =
         ComposeProperties(this).targetPlatforms.any { platform ->
@@ -247,7 +247,7 @@ private fun Project.configureComposeNativeSkikoResolution() {
         configuration.resolutionStrategy.dependencySubstitution { substitutions ->
             val resolvedNativeGroup = nativeSkikoGroup.get()
             val resolvedNativeVersion = nativeSkikoVersion.get()
-            for (module in listOf("skiko", "skiko-ganesh", "skiko-platform")) {
+            for (module in listOf("skiko", "skiko-ganesh", "skiko-platform", "skiko-gpu", "skiko-ganesh-gpu-provider")) {
                 substitutions
                     .substitute(substitutions.module("org.jetbrains.skiko:$module"))
                     .using(

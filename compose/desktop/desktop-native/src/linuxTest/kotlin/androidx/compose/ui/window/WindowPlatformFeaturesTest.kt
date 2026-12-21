@@ -10,6 +10,7 @@
 package androidx.compose.ui.window
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.toPixelMap
@@ -101,6 +102,132 @@ class WindowPlatformFeaturesTest {
     }
 
     @Test
+    fun nativeAutoCaptionButtonsApplyOnlyToAutoModeOnSupportingPlatforms() {
+        val custom = TitleBar.Custom { _, _, _ -> }
+
+        assertTrue(usesNativeCaptionButtons(TitleBar.Auto(), platformUsesNativeAutoCaptionButtons = true))
+        assertFalse(usesNativeCaptionButtons(custom, platformUsesNativeAutoCaptionButtons = true))
+        assertFalse(usesNativeCaptionButtons(TitleBar.Native, platformUsesNativeAutoCaptionButtons = true))
+        assertFalse(usesNativeCaptionButtons(TitleBar.Auto(), platformUsesNativeAutoCaptionButtons = false))
+
+        assertFalse(
+            showsClientFullscreenTitleBarReveal(
+                drawingInsideTitleBar = true,
+                titleBar = TitleBar.Auto(),
+                platformUsesNativeAutoCaptionButtons = true,
+            )
+        )
+        assertTrue(
+            showsClientFullscreenTitleBarReveal(
+                drawingInsideTitleBar = true,
+                titleBar = custom,
+                platformUsesNativeAutoCaptionButtons = true,
+            )
+        )
+        assertTrue(
+            showsClientFullscreenTitleBarReveal(
+                drawingInsideTitleBar = true,
+                titleBar = TitleBar.Auto(),
+                platformUsesNativeAutoCaptionButtons = false,
+            )
+        )
+        assertFalse(
+            showsClientFullscreenTitleBarReveal(
+                drawingInsideTitleBar = false,
+                titleBar = custom,
+                platformUsesNativeAutoCaptionButtons = true,
+            )
+        )
+    }
+
+    @Test
+    fun nativeCaptionButtonExclusionsFollowMeasuredBoundsOrFallback() {
+        assertEquals(
+            NativeCaptionButtonExclusions(leadingPx = 140f, trailingPx = 0f),
+            calculateNativeCaptionButtonExclusions(
+                boundsPx = Rect(left = 16f, top = 16f, right = 124f, bottom = 44f),
+                windowPixelWidth = 2000,
+                density = 2f,
+                fallbackAtStart = true,
+            ),
+        )
+        assertEquals(
+            NativeCaptionButtonExclusions(leadingPx = 0f, trailingPx = 140f),
+            calculateNativeCaptionButtonExclusions(
+                boundsPx = Rect(left = 1876f, top = 16f, right = 1984f, bottom = 44f),
+                windowPixelWidth = 2000,
+                density = 2f,
+                fallbackAtStart = true,
+            ),
+        )
+        assertEquals(
+            NativeCaptionButtonExclusions(leadingPx = 156f, trailingPx = 0f),
+            calculateNativeCaptionButtonExclusions(
+                boundsPx = null,
+                windowPixelWidth = 2000,
+                density = 2f,
+                fallbackAtStart = true,
+            ),
+        )
+    }
+
+    @Test
+    fun nativeCaptionButtonHitGuardProtectsMeasuredButtonsOutsideFullscreen() {
+        val bounds = Rect(left = 16f, top = 16f, right = 124f, bottom = 44f)
+
+        assertTrue(
+            isPointInNativeCaptionButtons(
+                point = Offset(40f, 30f),
+                drawingInsideTitleBar = true,
+                usesNativeButtons = true,
+                placement = WindowPlacement.Floating,
+                boundsPx = bounds,
+                density = 2f,
+            )
+        )
+        assertTrue(
+            isPointInNativeCaptionButtons(
+                point = Offset(130f, 48f),
+                drawingInsideTitleBar = true,
+                usesNativeButtons = true,
+                placement = WindowPlacement.Maximized,
+                boundsPx = bounds,
+                density = 2f,
+            )
+        )
+        assertFalse(
+            isPointInNativeCaptionButtons(
+                point = Offset(200f, 30f),
+                drawingInsideTitleBar = true,
+                usesNativeButtons = true,
+                placement = WindowPlacement.Floating,
+                boundsPx = bounds,
+                density = 2f,
+            )
+        )
+        assertFalse(
+            isPointInNativeCaptionButtons(
+                point = Offset(40f, 30f),
+                drawingInsideTitleBar = true,
+                usesNativeButtons = true,
+                placement = WindowPlacement.Fullscreen,
+                boundsPx = bounds,
+                density = 2f,
+            )
+        )
+        assertFalse(
+            isPointInNativeCaptionButtons(
+                point = Offset(40f, 30f),
+                drawingInsideTitleBar = true,
+                usesNativeButtons = false,
+                placement = WindowPlacement.Floating,
+                boundsPx = bounds,
+                density = 2f,
+            )
+        )
+    }
+
+    @Test
     fun onlyFloatingPlacementPersistsWindowGeometry() {
         assertTrue(WindowPlacement.Floating.persistsFloatingGeometry())
         assertFalse(WindowPlacement.Maximized.persistsFloatingGeometry())
@@ -129,6 +256,90 @@ class WindowPlatformFeaturesTest {
                 isMaximized = false,
                 previous = WindowPlacement.Fullscreen,
             ),
+        )
+    }
+
+    @Test
+    fun captionMaximizeToggleRestoresPreviousPlacementFromFullscreen() {
+        assertEquals(
+            WindowPlacement.Maximized,
+            placementAfterCaptionMaximizeToggle(
+                current = WindowPlacement.Floating,
+                isMaximized = false,
+                beforeFullscreen = WindowPlacement.Floating,
+            ),
+        )
+        assertEquals(
+            WindowPlacement.Floating,
+            placementAfterCaptionMaximizeToggle(
+                current = WindowPlacement.Maximized,
+                isMaximized = true,
+                beforeFullscreen = WindowPlacement.Floating,
+            ),
+        )
+        assertEquals(
+            WindowPlacement.Floating,
+            placementAfterCaptionMaximizeToggle(
+                current = WindowPlacement.Fullscreen,
+                isMaximized = false,
+                beforeFullscreen = WindowPlacement.Floating,
+            ),
+        )
+        assertEquals(
+            WindowPlacement.Maximized,
+            placementAfterCaptionMaximizeToggle(
+                current = WindowPlacement.Fullscreen,
+                isMaximized = false,
+                beforeFullscreen = WindowPlacement.Maximized,
+            ),
+        )
+    }
+
+    @Test
+    fun internalResizeBorderOnlyAppliesToFloatingWindowsWithoutExternalInsets() {
+        assertTrue(
+            isInternalResizeBorderHit(
+                resizable = true,
+                placement = WindowPlacement.Floating,
+                frameInsets = ClientFrameInsets.Zero,
+                point = Offset(1196f, 20f),
+                pixelWidth = 1200,
+                pixelHeight = 800,
+                density = 1.5f,
+            )
+        )
+        assertFalse(
+            isInternalResizeBorderHit(
+                resizable = true,
+                placement = WindowPlacement.Floating,
+                frameInsets = ClientFrameInsets.Zero,
+                point = Offset(1180f, 20f),
+                pixelWidth = 1200,
+                pixelHeight = 800,
+                density = 1.5f,
+            )
+        )
+        assertFalse(
+            isInternalResizeBorderHit(
+                resizable = true,
+                placement = WindowPlacement.Floating,
+                frameInsets = ClientFrameInsets(6, 6, 6, 6),
+                point = Offset(1196f, 20f),
+                pixelWidth = 1200,
+                pixelHeight = 800,
+                density = 1.5f,
+            )
+        )
+        assertFalse(
+            isInternalResizeBorderHit(
+                resizable = true,
+                placement = WindowPlacement.Maximized,
+                frameInsets = ClientFrameInsets.Zero,
+                point = Offset(1196f, 20f),
+                pixelWidth = 1200,
+                pixelHeight = 800,
+                density = 1.5f,
+            )
         )
     }
 

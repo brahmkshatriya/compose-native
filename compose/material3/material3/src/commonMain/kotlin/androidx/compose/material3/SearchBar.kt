@@ -920,7 +920,7 @@ private fun ExpandedDockedSearchBarImpl(
     Popup(
         popupPositionProvider = positionProvider,
         onDismissRequest = onDismiss,
-        properties = properties,
+        properties = dockedSearchBarPopupProperties(properties),
     ) {
         val focusRequester = remember { FocusRequester() }
 
@@ -3878,6 +3878,8 @@ private val UnspecifiedTextFieldColors: TextFieldColors =
 
 // TODO: Replace to `WindowInfo.containerSize` once available
 @Composable internal expect fun getWindowContainerHeight(): Dp
+
+internal expect fun dockedSearchBarPopupProperties(properties: PopupProperties): PopupProperties
 
 private const val LayoutIdInputField = "InputField"
 private const val LayoutIdSurface = "Surface"

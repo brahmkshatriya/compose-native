@@ -34,89 +34,158 @@ internal fun prepareForkIdeDependencies(
         dependencies
             .filterIsInstance<IdeaKotlinResolvedBinaryDependency>()
             .filter { it.coordinates?.sourceSetName != null && it.classpath.isNotEmpty() }
-            .mapNotNull { it.coordinates }
+            .mapNotNull { it.coordinates?.metadataIdentity() }
             .toSet()
     val desktop = sourceSetName == DESKTOP_NATIVE_MAIN_SOURCE_SET
-    val fragments = if (desktop) DESKTOP_IDE_METADATA_FRAGMENTS else setOf(COMMON_MAIN_SOURCE_SET)
+    val fragments = ideMetadataFragmentsFor(sourceSetName)
     return dependencies.flatMapTo(linkedSetOf()) { dependency ->
-        if (dependency !is IdeaKotlinResolvedBinaryDependency) return@flatMapTo listOf(dependency)
-        val coordinates = dependency.coordinates ?: return@flatMapTo listOf(dependency)
-        if (
-            coordinates.sourceSetName != null ||
-                !(desktop && coordinates.group.startsWith(COMPOSE_FORK_GROUP_PREFIX) ||
-                    isCrossPlatformForkModule(coordinates.group, coordinates.module))
-        ) {
-            return@flatMapTo listOf(dependency)
-        }
-        val artifact = dependency.classpath.singleOrNull()
-        if (artifact == null || !artifact.isFile || artifact.extension != "jar") {
-            return@flatMapTo if (
-                coordinates.copy(sourceSetName = COMMON_MAIN_SOURCE_SET) in existingMetadata
-            ) {
-                emptyList()
-            } else listOf(dependency)
-        }
-        val imported =
-            ZipFile(artifact).use { archive ->
-                val kotlinFragments =
-                    fragments.filter { archive.getEntry("$it/default/manifest") != null }
-                val interopPrefixes =
-                    if (desktop) {
-                        archive
-                            .entries()
-                            .asSequence()
-                            .map { it.name }
-                            .filter { name ->
-                                name.endsWith("/default/manifest") &&
-                                    fragments.any { name.startsWith("$it-cinterop/") }
-                            }
-                            .map { it.removeSuffix("/default/manifest") }
-                            .toList()
-                    } else emptyList()
-                if (kotlinFragments.isEmpty() && interopPrefixes.isEmpty()) return@use null
-                val hash =
-                    MessageDigest.getInstance("SHA-256").digest(artifact.readBytes()).joinToString(
-                        ""
-                    ) {
-                        "%02x".format(it)
-                    }
-                (kotlinFragments + interopPrefixes).mapNotNull { prefix ->
-                    val manifest =
-                        Properties().apply {
-                            archive
-                                .getInputStream(archive.getEntry("$prefix/default/manifest"))
-                                .use(::load)
-                        }
-                    val interop = manifest.getProperty("interop") == "true"
-                    val extra = manifest.klibExtra()
-                    val fragmentCoordinates =
-                        if (interop) {
-                            val uniqueName = requireNotNull(extra.uniqueName)
-                            val targets =
-                                extra.commonizerNativeTargets ?: extra.nativeTargets.orEmpty()
-                            IdeaKotlinBinaryCoordinates(
-                                group = uniqueName.substringBefore(":", "<unknown>"),
-                                module = uniqueName.substringAfter(":"),
-                                version = null,
-                                sourceSetName =
-                                    targets.singleOrNull()
-                                        ?: targets.joinToString(prefix = "(", postfix = ")"),
-                            )
-                        } else coordinates.copy(sourceSetName = prefix)
-                    if (fragmentCoordinates in existingMetadata) return@mapNotNull null
-                    val output = cachedIdeMetadataKlib(artifact, cacheDirectory, hash, prefix)
-                    dependency
-                        .copy(
-                            coordinates = fragmentCoordinates,
-                            classpath = IdeaKotlinClasspath(output),
-                            extras = dependency.extras.toMutableExtras(),
-                        )
-                        .apply { klibExtra = extra }
-                }
-            }
-        imported ?: listOf(dependency)
+        transformIdeDependency(
+            dependency = dependency,
+            existingMetadata = existingMetadata,
+            cacheDirectory = cacheDirectory,
+            sourceSetName = sourceSetName,
+            desktop = desktop,
+            fragments = fragments,
+        )
     }
 }
+
+private fun transformIdeDependency(
+    dependency: IdeaKotlinDependency,
+    existingMetadata: Set<IdeaKotlinBinaryCoordinates>,
+    cacheDirectory: File,
+    sourceSetName: String,
+    desktop: Boolean,
+    fragments: Set<String>,
+): List<IdeaKotlinDependency> {
+    if (dependency !is IdeaKotlinResolvedBinaryDependency) return listOf(dependency)
+    val coordinates = dependency.coordinates ?: return listOf(dependency)
+    if (
+        coordinates.sourceSetName != null ||
+            !shouldExtractIdeMetadata(sourceSetName, coordinates.group, coordinates.module)
+    ) {
+        return listOf(dependency)
+    }
+    val alreadyHasFragmentMetadata =
+        fragments.any { fragment ->
+            coordinates.metadataIdentity(sourceSetName = fragment) in existingMetadata
+        }
+    val artifact = dependency.classpath.singleOrNull()
+    if (artifact == null || !artifact.isFile || artifact.extension != "jar") {
+        return if (alreadyHasFragmentMetadata) emptyList() else listOf(dependency)
+    }
+    val imported =
+        extractIdeMetadataFragments(
+            dependency = dependency,
+            coordinates = coordinates,
+            artifact = artifact,
+            existingMetadata = existingMetadata,
+            cacheDirectory = cacheDirectory,
+            desktop = desktop,
+            fragments = fragments,
+        )
+    return imported ?: if (alreadyHasFragmentMetadata) emptyList() else listOf(dependency)
+}
+
+private fun extractIdeMetadataFragments(
+    dependency: IdeaKotlinResolvedBinaryDependency,
+    coordinates: IdeaKotlinBinaryCoordinates,
+    artifact: File,
+    existingMetadata: Set<IdeaKotlinBinaryCoordinates>,
+    cacheDirectory: File,
+    desktop: Boolean,
+    fragments: Set<String>,
+): List<IdeaKotlinDependency>? =
+    ZipFile(artifact).use { archive ->
+        val kotlinFragments = fragments.filter { archive.getEntry("$it/default/manifest") != null }
+        val interopPrefixes =
+            if (desktop) interopManifestPrefixes(archive, fragments) else emptyList()
+        if (kotlinFragments.isEmpty() && interopPrefixes.isEmpty()) return@use null
+        val hash = sha256Hex(artifact)
+        (kotlinFragments + interopPrefixes).mapNotNull { prefix ->
+            extractFragmentDependency(
+                archive = archive,
+                artifact = artifact,
+                dependency = dependency,
+                coordinates = coordinates,
+                existingMetadata = existingMetadata,
+                cacheDirectory = cacheDirectory,
+                hash = hash,
+                prefix = prefix,
+            )
+        }
+    }
+
+private fun extractFragmentDependency(
+    archive: ZipFile,
+    artifact: File,
+    dependency: IdeaKotlinResolvedBinaryDependency,
+    coordinates: IdeaKotlinBinaryCoordinates,
+    existingMetadata: Set<IdeaKotlinBinaryCoordinates>,
+    cacheDirectory: File,
+    hash: String,
+    prefix: String,
+): IdeaKotlinResolvedBinaryDependency? {
+    val manifest =
+        Properties().apply {
+            archive.getInputStream(archive.getEntry("$prefix/default/manifest")).use(::load)
+        }
+    val interop = manifest.getProperty("interop") == "true"
+    val extra = manifest.klibExtra()
+    val fragmentCoordinates =
+        if (interop) {
+            interopFragmentCoordinates(extra)
+        } else {
+            coordinates.metadataIdentity(sourceSetName = prefix)
+        }
+    if (fragmentCoordinates.metadataIdentity() in existingMetadata) return null
+    val output = cachedIdeMetadataKlib(artifact, cacheDirectory, hash, prefix)
+    return dependency
+        .copy(
+            coordinates = fragmentCoordinates,
+            classpath = IdeaKotlinClasspath(output),
+            extras = dependency.extras.toMutableExtras(),
+        )
+        .apply { klibExtra = extra }
+}
+
+private fun interopManifestPrefixes(archive: ZipFile, fragments: Set<String>): List<String> =
+    archive
+        .entries()
+        .asSequence()
+        .map { it.name }
+        .filter { name ->
+            name.endsWith("/default/manifest") && fragments.any { name.startsWith("$it-cinterop/") }
+        }
+        .map { it.removeSuffix("/default/manifest") }
+        .toList()
+
+private fun interopFragmentCoordinates(extra: KlibExtra): IdeaKotlinBinaryCoordinates {
+    val uniqueName = requireNotNull(extra.uniqueName)
+    val targets = extra.commonizerNativeTargets ?: extra.nativeTargets.orEmpty()
+    return IdeaKotlinBinaryCoordinates(
+        group = uniqueName.substringBefore(":", "<unknown>"),
+        module = uniqueName.substringAfter(":"),
+        version = null,
+        sourceSetName =
+            targets.singleOrNull() ?: targets.joinToString(prefix = "(", postfix = ")"),
+    )
+}
+
+private fun sha256Hex(artifact: File): String =
+    MessageDigest.getInstance("SHA-256").digest(artifact.readBytes()).joinToString("") {
+        "%02x".format(it)
+    }
+
+private fun IdeaKotlinBinaryCoordinates.metadataIdentity(
+    sourceSetName: String? = this.sourceSetName
+): IdeaKotlinBinaryCoordinates =
+    IdeaKotlinBinaryCoordinates(
+        group = group,
+        module = module,
+        version = version,
+        sourceSetName = sourceSetName,
+    )
 
 private fun cachedIdeMetadataKlib(
     artifact: File,
@@ -157,6 +226,39 @@ private fun Properties.klibExtra(): KlibExtra =
         isInterop = getProperty("interop")?.toBoolean(),
     )
 
+private fun shouldExtractIdeMetadata(
+    sourceSetName: String,
+    group: String,
+    module: String,
+): Boolean =
+    when (sourceSetName) {
+        COMMON_MAIN_SOURCE_SET -> isCommonComposeIdeDependency(group, module)
+        SKIA_MAIN_SOURCE_SET ->
+            isCommonComposeIdeDependency(group, module) ||
+                isSkiaBackendIdeDependency(group, module)
+        DESKTOP_NATIVE_MAIN_SOURCE_SET ->
+            group.startsWith(COMPOSE_FORK_GROUP_PREFIX) ||
+                (group == OFFICIAL_COMPOSE_COMPONENTS_GROUP &&
+                    module == COMPONENTS_RESOURCES_MODULE)
+        else -> false
+    }
+
+private fun ideMetadataFragmentsFor(sourceSetName: String): Set<String> =
+    when (sourceSetName) {
+        DESKTOP_NATIVE_MAIN_SOURCE_SET -> DESKTOP_IDE_METADATA_FRAGMENTS
+        SKIA_MAIN_SOURCE_SET -> SKIA_IDE_METADATA_FRAGMENTS
+        else -> setOf(COMMON_MAIN_SOURCE_SET)
+    }
+
+// Fragments shared by every Skia-backed target (desktop Native, iOS, web, and optional JVM).
+private val SKIA_IDE_METADATA_FRAGMENTS =
+    setOf(
+        COMMON_MAIN_SOURCE_SET,
+        "nonAndroidMain",
+        "skikoMain",
+        "jbMain",
+    )
+
 // These fragments are shared by all native desktop targets. OS-specific fragments stay with KGP's
 // target-aware resolvers; importing a Linux leaf library here would expose it on Windows and macOS.
 private val DESKTOP_IDE_METADATA_FRAGMENTS =
@@ -168,6 +270,7 @@ private val DESKTOP_IDE_METADATA_FRAGMENTS =
         "nativeMain",
         "skikoMain",
         "skikoBackendMain",
+        "jbMain",
         DESKTOP_NATIVE_MAIN_SOURCE_SET,
     )
 

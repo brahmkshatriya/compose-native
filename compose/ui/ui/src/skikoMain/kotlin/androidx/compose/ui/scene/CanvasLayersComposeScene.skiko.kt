@@ -34,15 +34,18 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputEvent
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.rotary.RotaryScrollEvent
 import androidx.compose.ui.node.RootNodeOwner
 import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.platform.PlatformContext
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.setContent
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -138,13 +141,21 @@ private class CanvasLayersComposeSceneImpl(
         invalidateDraw = invalidateDraw,
     ),
     ComposeSceneContext {
+    private var focusedLayer: AttachedComposeSceneLayer? by mutableStateOf(null)
+
     private val mainOwner =
         RootNodeOwner(
             density = density,
             layoutDirection = layoutDirection,
             size = size,
             coroutineContext = frameRecomposer.compositionContext.effectCoroutineContext,
-            platformContext = composeSceneContext.platformContext,
+            platformContext =
+                object : PlatformContext by composeSceneContext.platformContext {
+                    override val windowInfo: WindowInfo =
+                        LayerWindowInfo(composeSceneContext.platformContext.windowInfo) {
+                            focusedLayer == null
+                        }
+                },
             inputHandler = inputHandler,
             invalidate = ::invokeInvalidationCallbacks,
             onChangedExecutor = frameRecomposer::runOnComposeThread,
@@ -202,7 +213,6 @@ private class CanvasLayersComposeSceneImpl(
     private inline fun forEachOwner(action: (RootNodeOwner) -> Unit) =
         _ownersCopyCache.withCopy { it.fastForEach(action) }
 
-    private var focusedLayer: AttachedComposeSceneLayer? = null
     private val focusedOwner
         get() = focusedLayer?.owner ?: mainOwner
 
@@ -614,6 +624,10 @@ private class CanvasLayersComposeSceneImpl(
                 size = this@CanvasLayersComposeSceneImpl.size,
                 platformContext =
                     object : PlatformContext by composeSceneContext.platformContext {
+                        override val windowInfo: WindowInfo =
+                            LayerWindowInfo(composeSceneContext.platformContext.windowInfo) {
+                                focusedLayer == this@AttachedComposeSceneLayer
+                            }
 
                         /** Popup/Dialog shouldn't delegate focus to the parent. */
                         override val parentFocusManager: FocusManager
@@ -775,4 +789,21 @@ internal class CopiedList<T>(
             copy.clear()
         }
     }
+}
+
+private class LayerWindowInfo(
+    private val base: WindowInfo,
+    private val isLayerFocused: () -> Boolean,
+) : WindowInfo {
+    override val isWindowFocused: Boolean
+        get() = base.isWindowFocused && isLayerFocused()
+
+    override val keyboardModifiers: PointerKeyboardModifiers
+        get() = base.keyboardModifiers
+
+    override val containerSize: IntSize
+        get() = base.containerSize
+
+    override val containerDpSize: DpSize
+        get() = base.containerDpSize
 }

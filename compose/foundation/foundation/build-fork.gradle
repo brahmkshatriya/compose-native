@@ -38,7 +38,7 @@ def upstreamComposeVersion = providers.gradleProperty("compose.native.upstream.v
 def upstreamMaterial3Version = providers.gradleProperty("compose.native.upstream.version.COMPOSE_MATERIAL3").get()
 def composePlatforms = providers.gradleProperty("compose.platforms").getOrElse("")
 def publishesForkRoots = gradle.startParameter.taskNames.any {
-    it.tokenize(":").last() == "publishComposeForkRootsToMavenLocal"
+    it.tokenize(":").last() in ["publishComposeForkRootsToMavenLocal", "publishComposeJvmForkRootsToMavenLocal"]
 }
 def publishesSharedDesktopMetadata = providers.gradleProperty("compose.native.publish.sharedMetadata").getOrElse("false").toBoolean()
 def compilesIos = composePlatforms.split(",").any { it.startsWith("Ios") }

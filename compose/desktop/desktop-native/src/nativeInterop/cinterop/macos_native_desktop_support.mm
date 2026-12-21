@@ -11,6 +11,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "include/native_desktop.h"
@@ -87,10 +88,20 @@ struct DesktopEvent {
     std::string value;
 };
 
+struct MacTitleBarState {
+    bool allow_drawing_inside = false;
+    bool native_caption_buttons_visible = true;
+    __strong id will_enter_fullscreen_observer = nil;
+    __strong id did_enter_fullscreen_observer = nil;
+    __strong id did_exit_fullscreen_observer = nil;
+    __strong id will_close_observer = nil;
+};
+
 uint32_t next_notification_id = 1;
 std::unordered_map<uint32_t, __strong NSUserNotification *> active_notifications;
 std::unordered_set<uint32_t> fallback_notifications;
 std::unordered_map<uint32_t, std::vector<NotificationActionSpec>> notification_actions;
+std::unordered_map<void *, MacTitleBarState> mac_title_bar_states;
 std::deque<DesktopEvent> desktop_events;
 __strong ComposeNativeNotificationDelegate *notification_delegate = nil;
 
@@ -133,6 +144,133 @@ void fill_superview(NSView *view) {
     if (!view || !view.superview) return;
     view.frame = view.superview.bounds;
     view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+}
+
+void remove_mac_title_bar_observers(MacTitleBarState &state) {
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    if (state.will_enter_fullscreen_observer) {
+        [center removeObserver:state.will_enter_fullscreen_observer];
+        state.will_enter_fullscreen_observer = nil;
+    }
+    if (state.did_enter_fullscreen_observer) {
+        [center removeObserver:state.did_enter_fullscreen_observer];
+        state.did_enter_fullscreen_observer = nil;
+    }
+    if (state.did_exit_fullscreen_observer) {
+        [center removeObserver:state.did_exit_fullscreen_observer];
+        state.did_exit_fullscreen_observer = nil;
+    }
+    if (state.will_close_observer) {
+        [center removeObserver:state.will_close_observer];
+        state.will_close_observer = nil;
+    }
+}
+
+void set_window_style_preserving_responder(NSWindow *window, NSWindowStyleMask target_style) {
+    if (!window || window.styleMask == target_style) return;
+    NSView *content_view = window.contentView;
+    NSView *responder_view = content_view;
+    if ([content_view isKindOfClass:[ComposeNativeInteropRootView class]]) {
+        ComposeNativeInteropRootView *root =
+            static_cast<ComposeNativeInteropRootView *>(content_view);
+        if (root.originalContentView) responder_view = root.originalContentView;
+    }
+    NSResponder *saved_next_responder = responder_view.nextResponder;
+    window.styleMask = target_style;
+    if (saved_next_responder && responder_view.nextResponder != saved_next_responder) {
+        responder_view.nextResponder = saved_next_responder;
+    }
+}
+
+void apply_mac_caption_button_visibility(NSWindow *window, const MacTitleBarState &state) {
+    if (!window) return;
+    const BOOL hide_buttons =
+        (state.allow_drawing_inside && !state.native_caption_buttons_visible) ? YES : NO;
+    for (NSWindowButton buttonType : {
+             NSWindowCloseButton,
+             NSWindowMiniaturizeButton,
+             NSWindowZoomButton,
+         }) {
+        NSButton *button = [window standardWindowButton:buttonType];
+        if (button) button.hidden = hide_buttons;
+    }
+}
+
+void apply_mac_title_bar_state(NSWindow *window, const MacTitleBarState &state) {
+    if (!window) return;
+    const bool allow = state.allow_drawing_inside;
+    NSWindowStyleMask target_style = window.styleMask;
+    if (allow) {
+        target_style |= NSWindowStyleMaskFullSizeContentView;
+    } else {
+        target_style &= ~NSWindowStyleMaskFullSizeContentView;
+    }
+    const bool style_or_chrome_changed =
+        window.styleMask != target_style ||
+        (allow && (!window.titlebarAppearsTransparent || window.titleVisibility != NSWindowTitleHidden));
+    set_window_style_preserving_responder(window, target_style);
+    if (allow) {
+        window.titleVisibility = NSWindowTitleHidden;
+        window.titlebarAppearsTransparent = YES;
+        if (style_or_chrome_changed) {
+            window.movableByWindowBackground = NO;
+        }
+        if (@available(macOS 11.0, *)) {
+            window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+        }
+    } else {
+        window.titleVisibility = NSWindowTitleVisible;
+        window.titlebarAppearsTransparent = NO;
+        if (@available(macOS 11.0, *)) {
+            window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleAutomatic;
+        }
+    }
+    apply_mac_caption_button_visibility(window, state);
+}
+
+void ensure_mac_title_bar_observers(NSWindow *window, MacTitleBarState &state) {
+    if (!window || state.will_close_observer) return;
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    void *window_key = (__bridge void *)window;
+    __weak NSWindow *weak_window = window;
+
+    // SDL's fullscreen notifications call SetWindowStyle() without NSWindowStyleMaskFullSizeContentView
+    // and can reset standard window button visibility. Re-apply our title-bar configuration immediately
+    // after SDL's handlers run.
+    void (^reapply)(NSNotification *) = ^(NSNotification *) {
+        NSWindow *strong_window = weak_window;
+        if (!strong_window) return;
+        auto it = mac_title_bar_states.find(window_key);
+        if (it != mac_title_bar_states.end() && it->second.allow_drawing_inside) {
+            apply_mac_title_bar_state(strong_window, it->second);
+        }
+    };
+    state.will_enter_fullscreen_observer =
+        [center addObserverForName:NSWindowWillEnterFullScreenNotification
+                            object:window
+                             queue:nil
+                        usingBlock:reapply];
+    state.did_enter_fullscreen_observer =
+        [center addObserverForName:NSWindowDidEnterFullScreenNotification
+                            object:window
+                             queue:nil
+                        usingBlock:reapply];
+    state.did_exit_fullscreen_observer =
+        [center addObserverForName:NSWindowDidExitFullScreenNotification
+                            object:window
+                             queue:nil
+                        usingBlock:reapply];
+    state.will_close_observer =
+        [center addObserverForName:NSWindowWillCloseNotification
+                            object:window
+                             queue:nil
+                        usingBlock:^(NSNotification *) {
+                            auto it = mac_title_bar_states.find(window_key);
+                            if (it == mac_title_bar_states.end()) return;
+                            MacTitleBarState removed = std::move(it->second);
+                            mac_title_bar_states.erase(it);
+                            remove_mac_title_bar_observers(removed);
+                        }];
 }
 
 int current_theme() {
@@ -961,24 +1099,36 @@ int kplatform_window_set_frame_insets(void *, int, int, int, int) { return 1; }
 int kplatform_window_allow_drawing_inside_title_bar(void *raw_window, int allow) {
     NSWindow *window = cocoa_window(static_cast<SDL_Window *>(raw_window));
     if (!window) return 0;
+    void *window_key = (__bridge void *)window;
     if (allow) {
-        window.styleMask |= NSWindowStyleMaskFullSizeContentView;
-        window.titleVisibility = NSWindowTitleHidden;
-        window.titlebarAppearsTransparent = YES;
-        window.movableByWindowBackground = NO;
-    } else {
-        window.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
-        window.titleVisibility = NSWindowTitleVisible;
-        window.titlebarAppearsTransparent = NO;
+        MacTitleBarState &state = mac_title_bar_states[window_key];
+        state.allow_drawing_inside = true;
+        ensure_mac_title_bar_observers(window, state);
+        apply_mac_title_bar_state(window, state);
+        return 1;
     }
-    for (NSWindowButton buttonType : {
-             NSWindowCloseButton,
-             NSWindowMiniaturizeButton,
-             NSWindowZoomButton,
-         }) {
-        NSButton *button = [window standardWindowButton:buttonType];
-        if (button) button.hidden = allow != 0;
+
+    MacTitleBarState reset_state{};
+    reset_state.allow_drawing_inside = false;
+    reset_state.native_caption_buttons_visible = true;
+    auto it = mac_title_bar_states.find(window_key);
+    if (it != mac_title_bar_states.end()) {
+        MacTitleBarState removed = std::move(it->second);
+        mac_title_bar_states.erase(it);
+        remove_mac_title_bar_observers(removed);
     }
+    apply_mac_title_bar_state(window, reset_state);
+    return 1;
+}
+
+int kplatform_window_set_native_caption_buttons_visible(void *raw_window, int visible) {
+    NSWindow *window = cocoa_window(static_cast<SDL_Window *>(raw_window));
+    if (!window) return 0;
+    void *window_key = (__bridge void *)window;
+    MacTitleBarState &state = mac_title_bar_states[window_key];
+    state.native_caption_buttons_visible = visible != 0;
+    ensure_mac_title_bar_observers(window, state);
+    apply_mac_caption_button_visibility(window, state);
     return 1;
 }
 
@@ -989,12 +1139,82 @@ int kplatform_window_get_title_bar_metrics(
 ) {
     NSWindow *window = cocoa_window(static_cast<SDL_Window *>(raw_window));
     if (!window) return 0;
+    const CGFloat scale = window.backingScaleFactor > 0.0 ? window.backingScaleFactor : 1.0;
     NSButton *close = [window standardWindowButton:NSWindowCloseButton];
-    const CGFloat button_width = close ? NSWidth(close.frame) : 14.0;
+    const CGFloat button_width = close && NSWidth(close.frame) > 0.0 ? NSWidth(close.frame) : 14.0;
     CGFloat bar_height = NSHeight(window.frame) - NSHeight(window.contentLayoutRect);
-    if (bar_height <= 0.0) bar_height = close ? NSMaxY(close.frame) + close.frame.origin.y : 28.0;
-    if (caption_button_width) *caption_button_width = static_cast<int>(std::lround(button_width + 6.0));
-    if (title_bar_height) *title_bar_height = static_cast<int>(std::lround(std::max(bar_height, 28.0)));
+    if (bar_height <= 0.0 && close && close.superview) {
+        bar_height = NSHeight(close.superview.bounds);
+    }
+    if (bar_height <= 0.0 && close) {
+        bar_height = NSMaxY(close.frame) + close.frame.origin.y;
+    }
+    if (bar_height <= 0.0) {
+        bar_height = 28.0;
+    }
+    if (caption_button_width) {
+        *caption_button_width = static_cast<int>(std::lround((button_width + 6.0) * scale));
+    }
+    if (title_bar_height) {
+        *title_bar_height = static_cast<int>(std::lround(std::max(bar_height, 28.0) * scale));
+    }
+    return 1;
+}
+
+int kplatform_window_get_native_caption_buttons_bounds(
+    void *raw_window,
+    int *x,
+    int *y,
+    int *width,
+    int *height
+) {
+    if (x) *x = 0;
+    if (y) *y = 0;
+    if (width) *width = 0;
+    if (height) *height = 0;
+    NSWindow *window = cocoa_window(static_cast<SDL_Window *>(raw_window));
+    if (!window) return 0;
+    if ((window.styleMask & NSWindowStyleMaskFullScreen) == NSWindowStyleMaskFullScreen) {
+        return 0;
+    }
+
+    bool has_bounds = false;
+    NSRect union_rect = NSZeroRect;
+    for (NSWindowButton buttonType : {
+             NSWindowCloseButton,
+             NSWindowMiniaturizeButton,
+             NSWindowZoomButton,
+         }) {
+        NSButton *button = [window standardWindowButton:buttonType];
+        if (!button || button.hidden || !button.superview) continue;
+        const NSRect rect_in_window = [button convertRect:button.bounds toView:nil];
+        if (NSWidth(rect_in_window) <= 0.0 || NSHeight(rect_in_window) <= 0.0) continue;
+        union_rect = has_bounds ? NSUnionRect(union_rect, rect_in_window) : rect_in_window;
+        has_bounds = true;
+    }
+    if (!has_bounds) return 0;
+
+    NSView *content_view = window.contentView;
+    const NSRect reference_rect =
+        content_view
+            ? [content_view convertRect:content_view.bounds toView:nil]
+            : NSMakeRect(0.0, 0.0, NSWidth(window.frame), NSHeight(window.frame));
+    const CGFloat scale = window.backingScaleFactor > 0.0 ? window.backingScaleFactor : 1.0;
+    const CGFloat local_left = NSMinX(union_rect) - NSMinX(reference_rect);
+    const CGFloat local_right = NSMaxX(union_rect) - NSMinX(reference_rect);
+    const CGFloat local_top = NSMaxY(reference_rect) - NSMaxY(union_rect);
+    const CGFloat local_bottom = NSMaxY(reference_rect) - NSMinY(union_rect);
+
+    const int left_px = std::max(0, static_cast<int>(std::floor(local_left * scale)));
+    const int top_px = std::max(0, static_cast<int>(std::floor(local_top * scale)));
+    const int right_px = std::max(left_px, static_cast<int>(std::ceil(local_right * scale)));
+    const int bottom_px = std::max(top_px, static_cast<int>(std::ceil(local_bottom * scale)));
+    if (right_px <= left_px || bottom_px <= top_px) return 0;
+
+    if (x) *x = left_px;
+    if (y) *y = top_px;
+    if (width) *width = right_px - left_px;
+    if (height) *height = bottom_px - top_px;
     return 1;
 }
 
@@ -1014,22 +1234,48 @@ int kplatform_window_refresh_shadow(void *raw_window) {
     return 1;
 }
 
+int kplatform_window_activate(void *raw_window) {
+    auto *window = static_cast<SDL_Window *>(raw_window);
+    return window && SDL_RaiseWindow(window) ? 1 : 0;
+}
+
+int kplatform_window_supports_interactive_move(void *) { return 0; }
+
+int kplatform_window_begin_move(void *) { return 0; }
+
 int kplatform_window_set_title_bar_color(
     void *raw_window,
     int background_r,
     int background_g,
     int background_b,
-    int,
-    int,
-    int
+    int foreground_r,
+    int foreground_g,
+    int foreground_b
 ) {
     NSWindow *window = cocoa_window(static_cast<SDL_Window *>(raw_window));
     if (!window) return 0;
-    if (background_r >= 0 && background_g >= 0 && background_b >= 0) {
+    const bool has_background = background_r >= 0 && background_g >= 0 && background_b >= 0;
+    const bool has_foreground = foreground_r >= 0 && foreground_g >= 0 && foreground_b >= 0;
+    if (has_background) {
         window.backgroundColor = [NSColor colorWithSRGBRed:background_r / 255.0
                                                     green:background_g / 255.0
                                                      blue:background_b / 255.0
                                                     alpha:1.0];
+    }
+    if (has_foreground) {
+        const double luminance =
+            0.2126 * (foreground_r / 255.0) +
+            0.7152 * (foreground_g / 255.0) +
+            0.0722 * (foreground_b / 255.0);
+        if (@available(macOS 10.14, *)) {
+            window.appearance = [NSAppearance appearanceNamed:(
+                luminance >= 0.5 ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+        } else {
+            window.appearance = [NSAppearance appearanceNamed:(
+                luminance >= 0.5 ? NSAppearanceNameVibrantDark : NSAppearanceNameAqua)];
+        }
+    } else if (!has_background) {
+        window.appearance = nil;
     }
     return 1;
 }

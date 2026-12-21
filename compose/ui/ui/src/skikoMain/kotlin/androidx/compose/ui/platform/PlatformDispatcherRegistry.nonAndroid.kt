@@ -30,5 +30,6 @@ object PlatformDispatcherRegistry {
         postDelayedDispatcher = dispatcher
     }
 
-    internal fun postDelayedDispatcher(): CoroutineContext = postDelayedDispatcher
+    /** Returns the dispatcher currently used by Compose's platform-agnostic delayed callbacks. */
+    fun postDelayedDispatcher(): CoroutineContext = postDelayedDispatcher
 }

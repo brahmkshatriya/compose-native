@@ -93,14 +93,14 @@ class ComposeNativeRedirectsTest {
             ),
         )
         assertEquals(
-            "androidx.navigation3:navigation3-runtime:1.2.0",
+            "androidx.navigation3:navigation3-runtime:1.3.0-alpha06",
             nativeRedirectImplementationCoordinateOrNull(
                 "androidx.navigation3",
                 "navigation3-runtime",
             ),
         )
         assertEquals(
-            "androidx.navigation3:navigation3-runtime-linuxx64:1.2.0",
+            "androidx.navigation3:navigation3-runtime-linuxx64:1.3.0-alpha06",
             nativeRedirectImplementationCoordinateOrNull(
                 "androidx.navigation3",
                 "navigation3-runtime-linuxx64",
@@ -114,7 +114,7 @@ class ComposeNativeRedirectsTest {
             ),
         )
         assertEquals(
-            "androidx.compose.runtime:runtime-linuxx64:1.13.0",
+            "androidx.compose.runtime:runtime-linuxx64:1.14.0-alpha02",
             nativeRedirectImplementationCoordinateOrNull(
                 "dev.brahmkshatriya.compose.runtime",
                 "runtime-linuxx64",
@@ -128,7 +128,7 @@ class ComposeNativeRedirectsTest {
             ),
         )
         assertEquals(
-            "androidx.compose.runtime:runtime-retain-linuxx64:1.13.0",
+            "androidx.compose.runtime:runtime-retain-linuxx64:1.14.0-alpha02",
             nativeRedirectImplementationCoordinateOrNull(
                 "dev.brahmkshatriya.compose.runtime",
                 "runtime-retain-linuxx64",
@@ -144,6 +144,30 @@ class ComposeNativeRedirectsTest {
         assertEquals(
             null,
             nativeRedirectImplementationCoordinateOrNull("androidx.navigation3", "navigation3-ui"),
+        )
+        assertEquals(
+            "androidx.savedstate:savedstate-linuxx64:1.6.0-alpha07",
+            nativeRedirectImplementationCoordinateOrNull(
+                "androidx.savedstate",
+                "savedstate-linuxx64",
+                "1.6.0-alpha07",
+            ),
+        )
+        assertEquals(
+            "androidx.savedstate:savedstate-linuxx64:1.5.0-alpha01",
+            nativeRedirectImplementationCoordinateOrNull(
+                "androidx.savedstate",
+                "savedstate-linuxx64",
+                "1.3.2",
+            ),
+        )
+        assertEquals(
+            "androidx.collection:collection-linuxx64:1.7.0",
+            nativeRedirectImplementationCoordinateOrNull(
+                "androidx.collection",
+                "collection-linuxx64",
+                "1.7.0",
+            ),
         )
     }
 

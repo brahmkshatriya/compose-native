@@ -227,6 +227,11 @@ object PlatformNotificationBackend : NotificationBackend {
         return handle
     }
 
+    internal fun clear() {
+        handles.values.forEach { it.invalidate() }
+        handles.clear()
+    }
+
     internal fun dispatch(event: NativeDesktopEvent) {
         when (event) {
             is NativeDesktopEvent.NotificationAction ->
@@ -308,9 +313,13 @@ object PlatformNotificationBackend : NotificationBackend {
             return NotificationEventSubscription { listeners -= listener }
         }
 
+        fun invalidate() {
+            id = 0u
+        }
+
         fun dispatch(event: NotificationEvent) {
-            listeners.toList().forEach { it(event) }
             if (event is NotificationEvent.Closed) id = 0u
+            listeners.toList().forEach { it(event) }
         }
     }
 }
@@ -450,8 +459,20 @@ object PlatformProgressJobBackend : ProgressJobBackend {
             services.startProgressJob(request.applicationName, request.iconName, capabilities)
         val handle = PlatformProgressJobHandle(path, request)
         handles[path] = handle
-        handle.update(ProgressJobUpdate(0u))
+        try {
+            handle.update(ProgressJobUpdate(0u))
+        } catch (t: Throwable) {
+            handles.remove(path)
+            handle.invalidate()
+            runCatching { services.terminateProgressJob(path, t.message.orEmpty()) }
+            throw t
+        }
         return handle
+    }
+
+    internal fun clear() {
+        handles.values.forEach { it.invalidate() }
+        handles.clear()
     }
 
     internal fun dispatch(event: NativeDesktopEvent.ProgressRequested) {
@@ -517,6 +538,10 @@ object PlatformProgressJobBackend : ProgressJobBackend {
         ): ProgressJobEventSubscription {
             listeners += listener
             return ProgressJobEventSubscription { listeners -= listener }
+        }
+
+        fun invalidate() {
+            active = false
         }
 
         fun dispatch(event: ProgressJobEvent) {

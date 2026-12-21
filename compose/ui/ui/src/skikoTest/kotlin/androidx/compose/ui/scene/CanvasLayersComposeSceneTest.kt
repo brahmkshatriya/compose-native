@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.SkikoComposeTestBase
@@ -28,12 +31,17 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.FrameRecomposer
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.PlatformContext
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.platform.WindowInfoImpl
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.platformInteropHitTestTarget
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -177,6 +185,49 @@ class CanvasLayersComposeSceneTest : SkikoComposeTestBase() {
 
                     scene.measureAndLayout()
                     scene.draw(surface.canvas.asComposeCanvas())
+                }
+            frameRecomposer.close()
+        }
+
+    @Test
+    fun focusablePopupUpdatesWindowFocusState() =
+        runTest(StandardTestDispatcher()) {
+            val frameRecomposer = FrameRecomposer(coroutineContext)
+            var showPopup by mutableStateOf(false)
+            lateinit var mainWindowInfo: WindowInfo
+            lateinit var popupWindowInfo: WindowInfo
+            val platformContext =
+                PlatformContext.Empty().also {
+                    (it.windowInfo as WindowInfoImpl).isWindowFocused = true
+                }
+            CanvasLayersComposeScene(
+                    frameRecomposer = frameRecomposer,
+                    size = IntSize(100, 100),
+                    platformContext = platformContext,
+                )
+                .use { scene ->
+                    scene.setContent {
+                        mainWindowInfo = LocalWindowInfo.current
+                        if (showPopup) {
+                            Popup(properties = PopupProperties(focusable = true)) {
+                                popupWindowInfo = LocalWindowInfo.current
+                            }
+                        }
+                    }
+
+                    scene.measureAndLayout()
+                    assertTrue(mainWindowInfo.isWindowFocused)
+
+                    showPopup = true
+                    frameRecomposer.performFrame(1)
+                    scene.measureAndLayout()
+                    assertFalse(mainWindowInfo.isWindowFocused)
+                    assertTrue(popupWindowInfo.isWindowFocused)
+
+                    showPopup = false
+                    frameRecomposer.performFrame(2)
+                    scene.measureAndLayout()
+                    assertTrue(mainWindowInfo.isWindowFocused)
                 }
             frameRecomposer.close()
         }

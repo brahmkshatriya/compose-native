@@ -18,8 +18,12 @@ package androidx.compose.material3
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.PopupProperties
 
 @Composable
 internal actual fun getWindowContainerHeight(): Dp {
     implementedInJetBrainsFork()
 }
+
+internal actual fun dockedSearchBarPopupProperties(properties: PopupProperties): PopupProperties =
+    implementedInJetBrainsFork()

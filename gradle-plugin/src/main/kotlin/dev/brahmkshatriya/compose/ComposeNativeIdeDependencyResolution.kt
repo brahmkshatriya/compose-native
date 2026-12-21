@@ -274,7 +274,7 @@ private fun copyAttribute(attribute: Attribute<*>, from: Configuration, to: Conf
 
 private const val KOTLIN_COMPILE_BINARY_TYPE = "KOTLIN_COMPILE"
 internal const val COMMON_MAIN_SOURCE_SET = "commonMain"
-private const val SKIA_MAIN_SOURCE_SET = "skiaTargetMain"
+internal const val SKIA_MAIN_SOURCE_SET = "skiaTargetMain"
 internal const val DESKTOP_NATIVE_MAIN_SOURCE_SET = "desktopNativeMain"
 private const val COMMON_MAIN_DEPENDENCY_CONFIGURATION_PREFIX = "commonMain"
 internal const val COMPOSE_FORK_GROUP_PREFIX = "dev.brahmkshatriya.compose."

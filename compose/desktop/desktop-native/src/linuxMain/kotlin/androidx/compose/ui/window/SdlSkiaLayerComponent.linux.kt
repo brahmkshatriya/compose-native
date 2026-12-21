@@ -190,7 +190,10 @@ internal class SdlSkiaLayerComponent(
                 softwareTextureHeight != height
         ) {
             softwareTexture?.let { SDL_DestroyTexture(it) }
-            softwareTexture =
+            softwareTexture = null
+            softwareTextureWidth = 0
+            softwareTextureHeight = 0
+            val texture =
                 SDL_CreateTexture(
                     renderer,
                     SDL_PIXELFORMAT_ARGB8888,
@@ -201,9 +204,13 @@ internal class SdlSkiaLayerComponent(
                     ?: error(
                         "Could not create the SDL software texture: ${SDL_GetError()?.toKString()}"
                     )
-            check(SDL_SetTextureBlendMode(softwareTexture, SDL_BLENDMODE_NONE)) {
-                "Could not configure the SDL software texture: ${SDL_GetError()?.toKString()}"
+            if (!SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE)) {
+                SDL_DestroyTexture(texture)
+                error(
+                    "Could not configure the SDL software texture: ${SDL_GetError()?.toKString()}"
+                )
             }
+            softwareTexture = texture
             softwareTextureWidth = width
             softwareTextureHeight = height
         }

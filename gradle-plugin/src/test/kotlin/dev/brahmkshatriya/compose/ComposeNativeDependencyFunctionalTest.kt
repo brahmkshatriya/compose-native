@@ -92,7 +92,7 @@ class ComposeNativeDependencyFunctionalTest {
         )
         assertContains(
             result.output,
-            "org.jetbrains.compose.runtime:runtime:1.13.0-alpha01 -> androidx.compose.runtime:runtime:1.13.0",
+            "org.jetbrains.compose.runtime:runtime:1.13.0-alpha01 -> androidx.compose.runtime:runtime:1.14.0-alpha02",
         )
         assertContains(
             result.output,
@@ -100,15 +100,15 @@ class ComposeNativeDependencyFunctionalTest {
         )
         assertContains(
             result.output,
-            "org.jetbrains.androidx.navigation3:navigation3-runtime:1.1.1 -> androidx.navigation3:navigation3-runtime:1.2.0",
+            "org.jetbrains.androidx.navigation3:navigation3-runtime:1.1.1 -> androidx.navigation3:navigation3-runtime:1.3.0-alpha06",
         )
         assertContains(
             result.output,
-            "org.jetbrains.androidx.navigationevent:navigationevent-compose:1.1.0 -> androidx.navigationevent:navigationevent-compose:1.1.1",
+            "org.jetbrains.androidx.navigationevent:navigationevent-compose:1.1.0 -> androidx.navigationevent:navigationevent-compose:1.2.0-rc01",
         )
         assertContains(
             result.output,
-            "org.jetbrains.androidx.savedstate:savedstate-compose:1.4.0 -> androidx.savedstate:savedstate-compose:1.5.0-alpha01",
+            "org.jetbrains.androidx.savedstate:savedstate-compose:1.4.0 -> androidx.savedstate:savedstate-compose:1.6.0-alpha07",
         )
         assertFalse(result.output.contains("org.jetbrains.compose.foundation:foundation-wasm-js:"))
         assertFalse(result.output.contains("org.jetbrains.compose.material3:material3-wasm-js:"))
@@ -241,7 +241,7 @@ class ComposeNativeDependencyFunctionalTest {
         )
         assertContains(
             supportResult.output,
-            "REQUEST=androidx.compose.runtime:runtime-annotation:1.13.0",
+            "REQUEST=androidx.compose.runtime:runtime-annotation:1.14.0-alpha02",
         )
         assertFalse(
             supportResult.output.contains(
@@ -320,7 +320,7 @@ class ComposeNativeDependencyFunctionalTest {
                 .build()
 
         assertContains(result.output, "REQUEST=org.jetbrains.compose.ui:ui-uikit:1.13.0-alpha01")
-        assertContains(result.output, "REQUEST=androidx.compose.runtime:runtime-annotation:1.13.0")
+        assertContains(result.output, "REQUEST=androidx.compose.runtime:runtime-annotation:1.14.0-alpha02")
         assertFalse(
             result.output.contains("REQUEST=dev.brahmkshatriya.compose.ui:ui-uikit:1.13.0-alpha06")
         )
@@ -393,7 +393,7 @@ class ComposeNativeDependencyFunctionalTest {
         )
         assertContains(
             result.output,
-            "dev.brahmkshatriya.compose.ui:ui:1.13.0-alpha06 -> org.jetbrains.compose.ui:ui:1.13.0",
+            "dev.brahmkshatriya.compose.ui:ui:1.13.0-alpha06 -> org.jetbrains.compose.ui:ui:1.14.0-alpha01",
         )
         assertFalse(
             result.output.contains(

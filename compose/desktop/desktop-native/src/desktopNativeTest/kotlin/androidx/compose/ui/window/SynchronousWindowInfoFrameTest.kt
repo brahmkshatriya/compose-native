@@ -18,11 +18,23 @@ package androidx.compose.ui.window
 
 import androidx.compose.runtime.Applier
 import androidx.compose.runtime.Composition
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.graphics.SkiaGraphicsContext
+import androidx.compose.ui.graphics.platform.PlatformGraphicsContext
 import androidx.compose.ui.platform.FrameRecomposer
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.PlatformContext
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
+import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.unit.IntSize
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 
 @OptIn(InternalComposeUiApi::class)
@@ -46,6 +58,65 @@ class SynchronousWindowInfoFrameTest {
         } finally {
             composition.dispose()
             recomposer.close()
+        }
+    }
+
+    @Test
+    fun focusablePopupUpdatesWindowFocusState() {
+        registerSkikoComposeImplementation()
+        val mainDispatcher =
+            NativeHostMainDispatcher(
+                isHostThread = { true },
+                dispatchToHost = { it() },
+            )
+        val restoreMain = NativeDesktopMainDispatcherInstaller.install(mainDispatcher)
+        val recomposer = FrameRecomposer(Dispatchers.Unconfined)
+        var showPopup by mutableStateOf(false)
+        lateinit var mainWindowInfo: WindowInfo
+        lateinit var popupWindowInfo: WindowInfo
+        val platformContext =
+            object : PlatformContext by PlatformContext.Empty() {
+                override fun createGraphicsContext(): PlatformGraphicsContext = SkiaGraphicsContext()
+
+                override val windowInfo =
+                    object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize = IntSize(100, 100)
+                    }
+            }
+        val scene =
+            CanvasLayersComposeScene(
+                frameRecomposer = recomposer,
+                size = IntSize(100, 100),
+                platformContext = platformContext,
+            )
+        try {
+            scene.setContent {
+                mainWindowInfo = LocalWindowInfo.current
+                if (showPopup) {
+                    Popup(properties = PopupProperties(focusable = true)) {
+                        popupWindowInfo = LocalWindowInfo.current
+                    }
+                }
+            }
+
+            scene.measureAndLayout()
+            assertTrue(mainWindowInfo.isWindowFocused)
+
+            showPopup = true
+            recomposer.performFrame(1L)
+            scene.measureAndLayout()
+            assertFalse(mainWindowInfo.isWindowFocused)
+            assertTrue(popupWindowInfo.isWindowFocused)
+
+            showPopup = false
+            recomposer.performFrame(2L)
+            scene.measureAndLayout()
+            assertTrue(mainWindowInfo.isWindowFocused)
+        } finally {
+            scene.close()
+            recomposer.close()
+            restoreMain()
         }
     }
 }

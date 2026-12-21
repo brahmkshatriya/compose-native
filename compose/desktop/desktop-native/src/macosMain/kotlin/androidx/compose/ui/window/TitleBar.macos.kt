@@ -32,7 +32,11 @@ import androidx.compose.ui.unit.dp
 
 internal actual val PlatformClientTitleBarOutsideFullscreen: Boolean = true
 
+internal actual val PlatformUsesNativeAutoCaptionButtons: Boolean = true
+
 internal actual val PlatformKeepsResizableStyleWhenMaximized: Boolean = true
+
+internal actual val PlatformKeepsResizableStyleInFullscreen: Boolean = true
 
 internal actual val PlatformCaptionButtonWidth: Dp = 20.dp
 

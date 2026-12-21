@@ -48,13 +48,29 @@ private class NativeDesktopClipboard : Clipboard {
 
 actual class ClipEntry internal constructor() {
     actual val clipMetadata: ClipMetadata
-        get() = ClipMetadata.Empty
+        get() = ClipMetadata()
+
+    actual suspend fun readText(): String? = readPlainText()
+
+    actual suspend fun readPlainText(): String? = getPlainText()
+
+    actual suspend fun readHtml(): String? = null
+
+    actual suspend fun readUrl(): String? = null
 
     internal var plainText: String? = null
 
     @ExperimentalComposeUiApi fun getPlainText(): String? = plainText
 
-    companion object {
+    actual companion object {
+        @Suppress("UNUSED_PARAMETER")
+        actual fun withText(plainText: String, html: String?): ClipEntry =
+            withPlainText(plainText)
+
+        @Suppress("UNUSED_PARAMETER")
+        actual fun withUrl(url: String, plainText: String, html: String?): ClipEntry =
+            withPlainText(plainText)
+
         @ExperimentalComposeUiApi
         fun withPlainText(text: String): ClipEntry = ClipEntry().apply { plainText = text }
     }

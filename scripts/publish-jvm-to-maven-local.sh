@@ -50,7 +50,17 @@ echo "Publishing forked Compose JVM targets as $group_prefix:*:$version"
     -Pcompose.platforms=Desktop \
     "-Pjetbrains.publication.groupPrefix=$group_prefix" \
     "-PcomposeNativeVersion=$version" \
-    :mpp:publishComposeJvmToMavenLocal \
+    :mpp:publishComposeJvmToMavenLocal
+
+# A single JVM target produces a marker-only KMP metadata root without commonMain. Include JS while
+# publishing roots so commonMain remains a multiplatform compilation and never overwrites fork roots.
+"$compose_root/gradlew" \
+    -p "$compose_root" \
+    --no-configuration-cache \
+    "-Dmaven.repo.local=$maven_repository" \
+    -Pcompose.platforms=Desktop,Js \
+    "-Pjetbrains.publication.groupPrefix=$group_prefix" \
+    "-PcomposeNativeVersion=$version" \
     :mpp:publishComposeJvmForkRootsToMavenLocal
 
 "$compose_root/scripts/write-linux-native-root-metadata.py" \

@@ -10,6 +10,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.jetbrains.kotlin.gradle.idea.tcs.IdeaKotlinBinaryAttributes
+import org.jetbrains.kotlin.gradle.idea.tcs.IdeaKotlinBinaryCapability
 import org.jetbrains.kotlin.gradle.idea.tcs.IdeaKotlinBinaryCoordinates
 import org.jetbrains.kotlin.gradle.idea.tcs.IdeaKotlinClasspath
 import org.jetbrains.kotlin.gradle.idea.tcs.IdeaKotlinResolvedBinaryDependency
@@ -176,6 +178,130 @@ class ComposeNativeIdeMetadataTest {
             )
         }
         assertFalse(directory.resolve("other-cache").exists())
+    }
+
+    @Test
+    fun extractsOfficialComposeUiFragmentsForCommonAndSkiaSourceSets() {
+        val directory = createTempDirectory("compose-native-ide-official").toFile()
+        val uiJar = directory.resolve("ui-metadata-1.14.0-alpha01.jar")
+        writeIdeMetadataFixture(
+            uiJar,
+            mapOf(
+                "commonMain/default/manifest" to "unique_name=androidx.compose.ui\\:ui\n",
+                "commonMain/default/linkdata/package_ui/0.knm" to "Modifier",
+                "nonAndroidMain/default/manifest" to "unique_name=androidx.compose.ui\\:ui\n",
+                "nonAndroidMain/default/linkdata/package_ui/0.knm" to "NonAndroid",
+                "skikoMain/default/manifest" to "unique_name=androidx.compose.ui\\:ui\n",
+                "skikoMain/default/linkdata/package_ui/0.knm" to "Skiko",
+                "webMain/default/manifest" to "unique_name=androidx.compose.ui\\:ui\n",
+                "webMain/default/linkdata/package_ui/0.knm" to "WebOnly",
+            ),
+        )
+        val root =
+            IdeaKotlinResolvedBinaryDependency(
+                binaryType = "KOTLIN_COMPILE",
+                classpath = IdeaKotlinClasspath(uiJar),
+                coordinates =
+                    IdeaKotlinBinaryCoordinates(
+                        "org.jetbrains.compose.ui",
+                        "ui",
+                        "1.14.0-alpha01",
+                    ),
+            )
+        val unresolved =
+            IdeaKotlinUnresolvedBinaryDependency("Missing Linux ARM64 binary", root.coordinates)
+
+        val commonPrepared =
+            prepareForkIdeDependencies(
+                setOf(root, unresolved),
+                directory.resolve("cache"),
+                COMMON_MAIN_SOURCE_SET,
+            )
+        assertTrue(unresolved in commonPrepared)
+        val commonResolved = commonPrepared.filterIsInstance<IdeaKotlinResolvedBinaryDependency>()
+        assertEquals(listOf("commonMain"), commonResolved.map { it.coordinates?.sourceSetName })
+        assertEquals("androidx.compose.ui:ui", commonResolved.single().klibExtra?.uniqueName)
+
+        val skiaPrepared =
+            prepareForkIdeDependencies(
+                setOf(root, unresolved),
+                directory.resolve("cache"),
+                SKIA_MAIN_SOURCE_SET,
+            )
+        val skiaFragments =
+            skiaPrepared
+                .filterIsInstance<IdeaKotlinResolvedBinaryDependency>()
+                .mapNotNull { it.coordinates?.sourceSetName }
+                .toSet()
+        assertEquals(setOf("commonMain", "nonAndroidMain", "skikoMain"), skiaFragments)
+    }
+
+    @Test
+    fun normalizesCoordinatesWithCapabilitiesAndDeduplicatesAgainstKgpMetadata() {
+        val directory = createTempDirectory("compose-native-ide-capabilities").toFile()
+        val uiJar = directory.resolve("ui-metadata-1.14.0-alpha01.jar")
+        writeIdeMetadataFixture(
+            uiJar,
+            mapOf(
+                "commonMain/default/manifest" to "unique_name=androidx.compose.ui\\:ui\n",
+                "commonMain/default/linkdata/package_ui/0.knm" to "Modifier",
+            ),
+        )
+        val rawWithCapabilities =
+            IdeaKotlinResolvedBinaryDependency(
+                binaryType = "KOTLIN_COMPILE",
+                classpath = IdeaKotlinClasspath(uiJar),
+                coordinates =
+                    IdeaKotlinBinaryCoordinates(
+                        group = "org.jetbrains.compose.ui",
+                        module = "ui",
+                        version = "1.14.0-alpha01",
+                        sourceSetName = null,
+                        capabilities =
+                            setOf(
+                                IdeaKotlinBinaryCapability(
+                                    group = "org.jetbrains.compose.ui",
+                                    name = "ui",
+                                    version = "1.14.0-alpha01",
+                                )
+                            ),
+                        attributes = IdeaKotlinBinaryAttributes(mapOf("usage" to "kotlin-metadata")),
+                    ),
+            )
+
+        val extracted =
+            prepareForkIdeDependencies(
+                setOf(rawWithCapabilities),
+                directory.resolve("cache"),
+                COMMON_MAIN_SOURCE_SET,
+            )
+        val extractedDependency =
+            extracted.filterIsInstance<IdeaKotlinResolvedBinaryDependency>().single()
+        assertEquals(
+            "org.jetbrains.compose.ui:ui:commonMain:1.14.0-alpha01",
+            extractedDependency.coordinates?.displayString,
+        )
+
+        val kgpTransformed =
+            IdeaKotlinResolvedBinaryDependency(
+                binaryType = "KOTLIN_COMPILE",
+                classpath = IdeaKotlinClasspath(directory.resolve("kgp-ui-commonMain.klib")),
+                coordinates =
+                    IdeaKotlinBinaryCoordinates(
+                        group = "org.jetbrains.compose.ui",
+                        module = "ui",
+                        version = "1.14.0-alpha01",
+                        sourceSetName = "commonMain",
+                    ),
+            )
+        val deduplicated =
+            prepareForkIdeDependencies(
+                setOf(rawWithCapabilities, kgpTransformed),
+                directory.resolve("cache-dedup"),
+                COMMON_MAIN_SOURCE_SET,
+            )
+        assertEquals(setOf(kgpTransformed), deduplicated)
+        assertFalse(directory.resolve("cache-dedup").exists())
     }
 
     private fun writeIdeMetadataFixture(artifact: File, entries: Map<String, String>) {

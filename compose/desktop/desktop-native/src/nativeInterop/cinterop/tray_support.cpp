@@ -47,6 +47,7 @@ struct Tray {
     int icon_height = 0;
     std::vector<MenuItem> menu;
     uint32_t revision = 1;
+    std::string activation_token;
     std::deque<TrayEvent> events;
 };
 
@@ -76,29 +77,40 @@ bool watcher_available() {
     return ok;
 }
 
-void set_icon(Tray *tray, const unsigned char *pixels, int width, int height, int stride) {
-    tray->icon_argb.clear();
-    tray->icon_width = 0;
-    tray->icon_height = 0;
-    if (!pixels || width <= 0 || height <= 0 || stride < width * 4) return;
-    tray->icon_argb.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
-    for (int y = 0; y < height; ++y) {
-        const unsigned char *source = pixels + static_cast<size_t>(y) * static_cast<size_t>(stride);
-        unsigned char *target = tray->icon_argb.data() +
-            static_cast<size_t>(y) * static_cast<size_t>(width) * 4u;
-        for (int x = 0; x < width; ++x) {
-            const unsigned char b = source[x * 4 + 0];
-            const unsigned char g = source[x * 4 + 1];
-            const unsigned char r = source[x * 4 + 2];
-            const unsigned char a = source[x * 4 + 3];
-            target[x * 4 + 0] = a;
-            target[x * 4 + 1] = r;
-            target[x * 4 + 2] = g;
-            target[x * 4 + 3] = b;
+bool set_icon(Tray *tray, const unsigned char *pixels, int width, int height, int stride) {
+    std::vector<unsigned char> next_argb;
+    int next_width = 0;
+    int next_height = 0;
+    if (pixels && width > 0 && height > 0 && stride >= width * 4) {
+        next_argb.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+        for (int y = 0; y < height; ++y) {
+            const unsigned char *source = pixels + static_cast<size_t>(y) * static_cast<size_t>(stride);
+            unsigned char *target = next_argb.data() +
+                static_cast<size_t>(y) * static_cast<size_t>(width) * 4u;
+            for (int x = 0; x < width; ++x) {
+                const unsigned char b = source[x * 4 + 0];
+                const unsigned char g = source[x * 4 + 1];
+                const unsigned char r = source[x * 4 + 2];
+                const unsigned char a = source[x * 4 + 3];
+                target[x * 4 + 0] = a;
+                target[x * 4 + 1] = r;
+                target[x * 4 + 2] = g;
+                target[x * 4 + 3] = b;
+            }
         }
+        next_width = width;
+        next_height = height;
     }
-    tray->icon_width = width;
-    tray->icon_height = height;
+    const bool changed =
+        tray->icon_width != next_width ||
+        tray->icon_height != next_height ||
+        tray->icon_argb != next_argb;
+    if (changed) {
+        tray->icon_argb = std::move(next_argb);
+        tray->icon_width = next_width;
+        tray->icon_height = next_height;
+    }
+    return changed;
 }
 
 DBusMessage *empty_reply(DBusMessage *message) {
@@ -361,6 +373,7 @@ const char *item_xml =
     "<method name='Activate'><arg direction='in' type='i'/><arg direction='in' type='i'/></method>"
     "<method name='SecondaryActivate'><arg direction='in' type='i'/><arg direction='in' type='i'/></method>"
     "<method name='Scroll'><arg direction='in' type='i'/><arg direction='in' type='s'/></method>"
+    "<method name='ProvideXdgActivationToken'><arg direction='in' type='s'/></method>"
     "<property name='Category' type='s' access='read'/><property name='Id' type='s' access='read'/><property name='Title' type='s' access='read'/><property name='Status' type='s' access='read'/><property name='IconName' type='s' access='read'/><property name='IconPixmap' type='a(iiay)' access='read'/><property name='Menu' type='o' access='read'/><property name='ItemIsMenu' type='b' access='read'/><property name='ToolTip' type='(sa(iiay)ss)' access='read'/>"
     "</interface></node>";
 
@@ -402,9 +415,24 @@ DBusHandlerResult handle_item(DBusConnection *connection, DBusMessage *message, 
         }
         dbus_error_free(&error);
     } else if (std::strcmp(interface, item_interface) == 0) {
-        if (std::strcmp(member, "Activate") == 0) tray->events.push_back({1, 0});
-        else if (std::strcmp(member, "SecondaryActivate") == 0) tray->events.push_back({2, 0});
-        else if (std::strcmp(member, "ContextMenu") == 0) tray->events.push_back({3, 0});
+        if (std::strcmp(member, "ProvideXdgActivationToken") == 0) {
+            DBusError error;
+            dbus_error_init(&error);
+            const char *token = nullptr;
+            if (dbus_message_get_args(
+                    message, &error, DBUS_TYPE_STRING, &token, DBUS_TYPE_INVALID) &&
+                token && *token) {
+                tray->activation_token = token;
+                setenv("KTNATIVE_XDG_ACTIVATION_TOKEN", token, 1);
+            }
+            dbus_error_free(&error);
+        } else if (std::strcmp(member, "Activate") == 0) {
+            tray->events.push_back({1, 0});
+        } else if (std::strcmp(member, "SecondaryActivate") == 0) {
+            tray->events.push_back({2, 0});
+        } else if (std::strcmp(member, "ContextMenu") == 0) {
+            tray->events.push_back({3, 0});
+        }
         reply = empty_reply(message);
     }
     if (!reply) return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
@@ -676,8 +704,9 @@ int kld_tray_update(
     const bool tooltip_changed = tray->tooltip != next_tooltip;
     tray->title = next_title;
     tray->tooltip = next_tooltip;
-    set_icon(tray, pixels, width, height, stride);
-    bool ok = send_signal(tray, "NewIcon");
+    const bool icon_changed = set_icon(tray, pixels, width, height, stride);
+    bool ok = true;
+    if (icon_changed) ok = send_signal(tray, "NewIcon") && ok;
     if (title_changed) ok = send_signal(tray, "NewTitle") && ok;
     if (tooltip_changed) ok = send_signal(tray, "NewToolTip") && ok;
     if (!ok) set_error(error_message, "Could not publish tray update");
@@ -729,6 +758,10 @@ int kld_tray_poll(void *raw, int *event_type, int *item_id) {
     if (tray->events.empty()) return 0;
     const TrayEvent event = tray->events.front();
     tray->events.pop_front();
+    if (!tray->activation_token.empty() && (event.type == 1 || event.type == 2 || event.type == 4)) {
+        setenv("KTNATIVE_XDG_ACTIVATION_TOKEN", tray->activation_token.c_str(), 1);
+        tray->activation_token.clear();
+    }
     if (event_type) *event_type = event.type;
     if (item_id) *item_id = event.item_id;
     return 1;

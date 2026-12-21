@@ -122,15 +122,20 @@ internal class SdlDragAndDropManager : PlatformDragAndDropManager, AutoCloseable
         val height = ceil(size.height).toInt()
         if (width <= 0 || height <= 0) return null
         val image = SkiaRasterImage(width, height)
-        CanvasDrawScope()
-            .draw(
-                density = Density(1f),
-                layoutDirection = LayoutDirection.Ltr,
-                canvas = image.canvas,
-                size = Size(width.toFloat(), height.toFloat()),
-                block = draw,
-            )
-        image.notifyPixelsChanged()
+        try {
+            CanvasDrawScope()
+                .draw(
+                    density = Density(1f),
+                    layoutDirection = LayoutDirection.Ltr,
+                    canvas = image.canvas,
+                    size = Size(width.toFloat(), height.toFloat()),
+                    block = draw,
+                )
+            image.notifyPixelsChanged()
+        } catch (t: Throwable) {
+            image.close()
+            throw t
+        }
         return image
     }
 

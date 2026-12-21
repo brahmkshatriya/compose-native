@@ -96,12 +96,12 @@ class ComposeNativeIdeFunctionalTest {
             projectDir.resolve("build/ide/dependencies/json/commonMain.json").readText()
         assertContains(
             commonMainModel,
-            "org.jetbrains.compose.ui:ui:1.13.0",
+            "org.jetbrains.compose.ui:ui:commonMain:1.14.0-alpha01",
             message = "The IDE model must contain official Compose UI metadata",
         )
         assertContains(
             commonMainModel,
-            "org.jetbrains.compose.ui:ui-unit:1.13.0",
+            "org.jetbrains.compose.ui:ui-unit:commonMain:1.14.0-alpha01",
             message = "The IDE model must contain the metadata that defines Dp and dp",
         )
         assertContains(
@@ -111,12 +111,12 @@ class ComposeNativeIdeFunctionalTest {
         )
         assertContains(
             commonMainModel,
-            "org.jetbrains.compose.foundation:foundation-layout:1.12.0-rc01",
+            "org.jetbrains.compose.foundation:foundation-layout:commonMain:1.12.0-rc01",
             message = "The IDE model must contain transitive upstream Foundation metadata",
         )
         assertContains(
             commonMainModel,
-            "org.jetbrains.compose.animation:animation:1.12.0-rc01",
+            "org.jetbrains.compose.animation:animation:commonMain:1.12.0-rc01",
             message = "The IDE model must contain transitive upstream Animation metadata",
         )
         assertFalse(

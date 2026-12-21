@@ -17,9 +17,11 @@
 package androidx.compose.material3
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.PopupProperties
 
 @Composable
 internal actual fun getWindowContainerHeight(): Dp {
@@ -29,3 +31,15 @@ internal actual fun getWindowContainerHeight(): Dp {
         windowInfo.containerSize.height.toDp()
     }
 }
+
+@OptIn(ExperimentalComposeUiApi::class)
+internal actual fun dockedSearchBarPopupProperties(properties: PopupProperties): PopupProperties =
+    PopupProperties(
+        focusable = properties.focusable,
+        dismissOnBackPress = properties.dismissOnBackPress,
+        dismissOnClickOutside = properties.dismissOnClickOutside,
+        clippingEnabled = properties.clippingEnabled,
+        usePlatformDefaultWidth = properties.usePlatformDefaultWidth,
+        usePlatformInsets = false,
+        consumePointerInputOutside = properties.consumePointerInputOutside,
+    )

@@ -68,25 +68,33 @@ internal fun runDesktopNativeComposeUiTest(
     block: suspend ComposeUiTest.() -> Unit,
 ): TestResult {
     val environment = DesktopNativeComposeUiTestEnvironment(testTimeout)
-    val worker = Worker.start(name = "Compose desktop-native UI test host")
-    val applicationFuture =
-        worker.execute(TransferMode.UNSAFE, { environment }) { it.runApplication() }
+    var worker: Worker? = null
+    try {
+        val startedWorker = Worker.start(name = "Compose desktop-native UI test host")
+        worker = startedWorker
+        val applicationFuture =
+            startedWorker.execute(TransferMode.UNSAFE, { environment }) { it.runApplication() }
 
-    val testResult = runCatching {
-        environment.awaitHost()
-        // The production SDL recomposer is not yet driven by effectContext. The parameter is
-        // retained for API parity until deterministic frame-clock integration is added.
-        runTest(context = runTestContext, timeout = testTimeout) { block(environment.test) }
+        val testResult = runCatching {
+            environment.awaitHost()
+            // The production SDL recomposer is not yet driven by effectContext. The parameter is
+            // retained for API parity until deterministic frame-clock integration is added.
+            runTest(context = runTestContext, timeout = testTimeout) { block(environment.test) }
+        }
+
+        runCatching { environment.close() }
+        val applicationResult = runCatching { applicationFuture.result }
+
+        environment.applicationFailure?.let { throw it }
+        applicationResult.getOrThrow()
+        return testResult.getOrThrow()
+    } finally {
+        runCatching { environment.close() }
+        worker?.let { startedWorker ->
+            runCatching { startedWorker.requestTermination().result }
+        }
+        environment.dispose()
     }
-
-    environment.close()
-    val applicationResult = runCatching { applicationFuture.result }
-    worker.requestTermination().result
-    environment.dispose()
-
-    environment.applicationFailure?.let { throw it }
-    applicationResult.getOrThrow()
-    return testResult.getOrThrow()
 }
 
 private class DesktopNativeComposeUiTestEnvironment(private val timeout: Duration) {
@@ -100,8 +108,9 @@ private class DesktopNativeComposeUiTestEnvironment(private val timeout: Duratio
 
     val rootRegistry = ComposeRootRegistry()
     val test = DesktopNativeComposeUiTest(this, timeout)
-    var applicationFailure: Throwable? = null
-        private set
+    private val _applicationFailure = atomic<Throwable?>(null)
+    val applicationFailure: Throwable?
+        get() = _applicationFailure.value
 
     init {
         rootRegistry.setupRegistry()
@@ -130,7 +139,7 @@ private class DesktopNativeComposeUiTestEnvironment(private val timeout: Duratio
                 }
             }
         } catch (failure: Throwable) {
-            applicationFailure = failure
+            _applicationFailure.value = failure
             hostReady.value = true
         }
     }
@@ -197,8 +206,11 @@ private class DesktopNativeComposeUiTestEnvironment(private val timeout: Duratio
 
     fun close() {
         if (!closed.compareAndSet(expect = false, update = true)) return
-        if (!hostReady.value) return
-        composeWindow?.runOnUiThread { exitApplication?.invoke() }
+        val exit =
+            synchronized(stateLock) {
+                if (!hostReady.value) null else exitApplication
+            }
+        exit?.invoke()
     }
 
     fun dispose() {

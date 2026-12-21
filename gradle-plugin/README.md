@@ -3,7 +3,7 @@
 `dev.brahmkshatriya.compose` works alongside the official Compose Multiplatform Gradle plugin. It
 adds the `desktopNative` Kotlin target group and shared source-set hierarchy. It does not add
 Compose dependencies. Explicit fork declarations choose Compose versions; desktop Native Skiko
-uses the compatible version for this plugin release (currently `0.158.0-alpha02`).
+uses the compatible version for this plugin release (currently `0.158.0`).
 
 - Apply `org.jetbrains.compose` normally so it owns Compose resources and application integration.
 - Declare fork artifacts and their versions directly in the source sets that should use them.

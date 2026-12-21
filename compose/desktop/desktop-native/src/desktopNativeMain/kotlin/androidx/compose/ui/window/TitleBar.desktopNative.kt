@@ -68,13 +68,16 @@ enum class CaptionButtonType {
 /**
  * Controls how the window title bar is presented.
  * - [Native] keeps the system title bar.
- * - [Auto] extends the client area underneath the title bar and draws the caption controls with the
- *   platform default style (KDE-style icons on Linux, native-style icons on Windows).
+ * - [Auto] extends the client area underneath the title bar and uses the platform default caption
+ *   controls (native traffic lights on macOS, KDE-style icons on Linux, native-style icons on
+ *   Windows).
  * - [Custom] extends the client area underneath the title bar and draws the caption controls with a
  *   caller-provided button style, see [rememberTitleBar].
  *
- * The window itself never draws title text or a title bar background. In fullscreen, the caption
- * controls are hidden and slide down while the pointer hovers over the top edge of the window.
+ * The window itself never draws title text or a title bar background. In fullscreen, Compose-drawn
+ * caption controls are hidden and slide down while the pointer hovers over the top edge of the
+ * window; on platforms that keep native caption buttons in [Auto] mode, the system fullscreen
+ * title bar handles reveal natively.
  */
 sealed interface TitleBar {
     /**
@@ -89,7 +92,7 @@ sealed interface TitleBar {
             get() = Color.Unspecified
     }
 
-    /** Compose-drawn caption controls with the platform default style. */
+    /** Platform-default caption controls (native on macOS, Compose-drawn on Linux/Windows). */
     @Immutable data class Auto(override val foreground: Color = Color.Unspecified) : TitleBar
 
     /**
@@ -165,8 +168,14 @@ internal fun defaultTitleBarForeground(): Color =
 /** Whether the client title bar is drawn outside fullscreen on this platform. */
 internal expect val PlatformClientTitleBarOutsideFullscreen: Boolean
 
+/** Whether [TitleBar.Auto] keeps the platform's native window caption controls visible. */
+internal expect val PlatformUsesNativeAutoCaptionButtons: Boolean
+
 /** Whether a maximized window retains its resizable style for native caption commands. */
 internal expect val PlatformKeepsResizableStyleWhenMaximized: Boolean
+
+/** Whether a fullscreen window retains its resizable style for native fullscreen transitions. */
+internal expect val PlatformKeepsResizableStyleInFullscreen: Boolean
 
 /** The width of the clickable caption-button hit area on this platform. */
 internal expect val PlatformCaptionButtonWidth: Dp
@@ -199,9 +208,23 @@ internal expect fun AutoCaptionButtonContent(
     foreground: Color,
 )
 
+internal fun usesNativeCaptionButtons(
+    titleBar: TitleBar,
+    platformUsesNativeAutoCaptionButtons: Boolean = PlatformUsesNativeAutoCaptionButtons,
+): Boolean = titleBar is TitleBar.Auto && platformUsesNativeAutoCaptionButtons
+
+internal fun showsClientFullscreenTitleBarReveal(
+    drawingInsideTitleBar: Boolean,
+    titleBar: TitleBar,
+    platformUsesNativeAutoCaptionButtons: Boolean = PlatformUsesNativeAutoCaptionButtons,
+): Boolean =
+    drawingInsideTitleBar &&
+        !usesNativeCaptionButtons(titleBar, platformUsesNativeAutoCaptionButtons)
+
 /**
  * The row of caption controls used by the client title bar. It spans the full window width and
- * provides a draggable strip, followed by the minimize, maximize/restore, and close buttons.
+ * provides a draggable strip, alongside either platform-native caption controls or Compose-drawn
+ * minimize, maximize/restore, and close buttons.
  */
 @Composable
 internal fun FrameWindowScope.ClientTitleBar(
@@ -210,6 +233,7 @@ internal fun FrameWindowScope.ClientTitleBar(
     titleBar: TitleBar,
     onCloseRequest: () -> Unit,
 ) {
+    val usesNativeButtons = usesNativeCaptionButtons(titleBar)
     val foreground = resolveTitleBarForeground(titleBar)
     val titleBarHeight =
         if (titleBar is TitleBar.Custom) {
@@ -221,7 +245,13 @@ internal fun FrameWindowScope.ClientTitleBar(
         Modifier.fillMaxWidth().height(titleBarHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (PlatformCaptionButtonsAtStart) {
+        if (usesNativeButtons) {
+            val leadingExclusion = window.host.nativeCaptionButtonsLeadingExclusionDp()
+            if (leadingExclusion > 0.dp) Spacer(Modifier.width(leadingExclusion))
+            WindowDraggableArea(Modifier.weight(1f).fillMaxHeight()) {}
+            val trailingExclusion = window.host.nativeCaptionButtonsTrailingExclusionDp()
+            if (trailingExclusion > 0.dp) Spacer(Modifier.width(trailingExclusion))
+        } else if (PlatformCaptionButtonsAtStart) {
             if (titleBar !is TitleBar.Custom) PlatformTitleBarStartPadding()
             CaptionButtons(
                 state = state,
@@ -273,14 +303,17 @@ private fun FrameWindowScope.CaptionButtons(
     )
     CaptionButton(
         type =
-            if (state.placement == WindowPlacement.Maximized) {
+            if (
+                state.placement == WindowPlacement.Maximized ||
+                    state.placement == WindowPlacement.Fullscreen
+            ) {
                 CaptionButtonType.Restore
             } else {
                 CaptionButtonType.Maximize
             },
         titleBar = titleBar,
         foreground = foreground,
-        enabled = resizable,
+        enabled = resizable || state.placement == WindowPlacement.Fullscreen,
         onClick = { window.toggleMaximized() },
     )
     if (!PlatformCaptionButtonsAtStart) {

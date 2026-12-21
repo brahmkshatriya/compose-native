@@ -681,6 +681,10 @@ int kplatform_window_allow_drawing_inside_title_bar(void *raw_window, int allow)
     return 1;
 }
 
+int kplatform_window_set_native_caption_buttons_visible(void *, int) {
+    return 0;
+}
+
 int kplatform_window_get_title_bar_metrics(
     void *raw_window,
     int *caption_button_width,
@@ -690,6 +694,20 @@ int kplatform_window_get_title_bar_metrics(
     HWND window = window_handle(sdl_window);
     if (!window || !caption_button_width || !title_bar_height) return 0;
     return query_title_bar_metrics(window, caption_button_width, title_bar_height) ? 1 : 0;
+}
+
+int kplatform_window_get_native_caption_buttons_bounds(
+    void *,
+    int *x,
+    int *y,
+    int *width,
+    int *height
+) {
+    if (x) *x = 0;
+    if (y) *y = 0;
+    if (width) *width = 0;
+    if (height) *height = 0;
+    return 0;
 }
 
 int kplatform_window_set_caption_button_bounds(
@@ -717,6 +735,19 @@ int kplatform_window_set_shadow(void *, int enabled) {
 }
 
 int kplatform_window_refresh_shadow(void *) {
+    return 0;
+}
+
+int kplatform_window_activate(void *raw_window) {
+    auto *window = static_cast<SDL_Window *>(raw_window);
+    return window && SDL_RaiseWindow(window) ? 1 : 0;
+}
+
+int kplatform_window_supports_interactive_move(void *) {
+    return 0;
+}
+
+int kplatform_window_begin_move(void *) {
     return 0;
 }
 

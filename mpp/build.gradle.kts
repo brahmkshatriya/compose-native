@@ -10,7 +10,9 @@ val requestedRegisteredComponents =
     }
 val publishesForkRoots =
     gradle.startParameter.taskNames.any { taskName ->
-        taskName.substringAfterLast(':') == "publishComposeForkRootsToMavenLocal"
+        val simpleName = taskName.substringAfterLast(':')
+        simpleName == "publishComposeForkRootsToMavenLocal" ||
+            simpleName == "publishComposeJvmForkRootsToMavenLocal"
     }
 
 // Publication tasks inspect target-specific tasks from the projects they publish. Each release

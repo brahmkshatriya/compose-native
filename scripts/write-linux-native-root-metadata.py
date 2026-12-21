@@ -31,7 +31,13 @@ NATIVE_VARIANT_NAMES = {
     "macosarm64": "macosArm64ApiElements",
 }
 OFFICIAL_SKIKO_GROUP = "org.jetbrains.skiko"
-SKIKO_MODULE = "skiko"
+SKIKO_MODULES = frozenset({
+    "skiko",
+    "skiko-ganesh",
+    "skiko-platform",
+    "skiko-gpu",
+    "skiko-ganesh-gpu-provider",
+})
 DESKTOP_NATIVE_GROUP_SUFFIX = ".compose.desktop"
 DESKTOP_NATIVE_MODULE = "desktop-native"
 DESKTOP_NATIVE_CINTEROPS = ("cinterop-sdl3", "cinterop-nativedesktop")
@@ -372,7 +378,7 @@ def rewrite_module_dependency_groups(
                 group = dependency.get("group")
                 if not isinstance(group, str):
                     continue
-                if group == OFFICIAL_SKIKO_GROUP and dependency.get("module") == SKIKO_MODULE:
+                if group == OFFICIAL_SKIKO_GROUP and dependency.get("module") in SKIKO_MODULES:
                     version = dependency.get("version")
                     if is_desktop_native:
                         dependency["group"] = native_skiko_group
@@ -479,7 +485,7 @@ def rewrite_pom_dependency_groups(
         if (
             is_desktop_native
             and group == OFFICIAL_SKIKO_GROUP
-            and module == SKIKO_MODULE
+            and module in SKIKO_MODULES
         ):
             dependency = dependency.replace(
                 f"<groupId>{group}</groupId>",

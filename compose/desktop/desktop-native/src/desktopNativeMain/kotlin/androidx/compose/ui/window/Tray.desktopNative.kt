@@ -125,6 +125,9 @@ internal object NativeTrayRegistry {
 internal class NativeTrayRegistration : AutoCloseable {
     private var handle: COpaquePointer? = null
     private var icon: Painter? = null
+    private var iconPixels: IntArray? = null
+    private var iconWidth = 0
+    private var iconHeight = 0
     private var title = ""
     private var tooltip = ""
     private var menuSignature = Int.MIN_VALUE
@@ -144,80 +147,92 @@ internal class NativeTrayRegistration : AutoCloseable {
         this.model = model
         val current = handle
         if (current == null) {
-            handle = create(icon, title, tooltip)
+            val pixels = rasterizeTrayIcon(icon)
+            handle = create(pixels, iconWidth, iconHeight, title, tooltip)
             this.icon = icon
+            this.iconPixels = pixels
             this.title = title
             this.tooltip = tooltip
             publishMenu(checkNotNull(handle), model)
             menuSignature = model.presentationSignature
             return
         }
-        // Stateful painters can change without changing identity; publish the current pixels on
-        // every composition update. The native service coalesces unchanged presentation naturally.
-        updateNative(current, icon, title, tooltip)
-        this.icon = icon
-        this.title = title
-        this.tooltip = tooltip
+        val iconChanged = icon != this.icon
+        if (iconChanged || title != this.title || tooltip != this.tooltip) {
+            val pixels = if (iconChanged || iconPixels == null) rasterizeTrayIcon(icon) else checkNotNull(iconPixels)
+            updateNative(current, pixels, iconWidth, iconHeight, title, tooltip)
+            this.icon = icon
+            this.iconPixels = pixels
+            this.title = title
+            this.tooltip = tooltip
+        }
         if (menuSignature != model.presentationSignature) {
             publishMenu(current, model)
             menuSignature = model.presentationSignature
         }
     }
 
-    private fun create(icon: Painter, title: String, tooltip: String): COpaquePointer =
+    private fun rasterizeTrayIcon(icon: Painter): IntArray =
         rasterizeWindowIcon(icon, TrayIconSize).use { image ->
-            val pixels = IntArray(image.width * image.height)
-            image.readPixels(pixels)
-            pixels.usePinned { pinned ->
-                memScoped {
-                    val error = alloc<CPointerVar<ByteVar>>()
-                    error.value = null
-                    val created =
-                        kld_tray_create(
-                            title,
-                            tooltip,
-                            pinned.addressOf(0).reinterpret(),
-                            image.width,
-                            image.height,
-                            image.width * 4,
-                            error.ptr,
-                        )
-                    checkTrayError(error.value, "create tray icon")
-                    checkNotNull(created) { "The desktop rejected the tray icon" }
-                }
+            iconWidth = image.width
+            iconHeight = image.height
+            IntArray(image.width * image.height).also(image::readPixels)
+        }
+
+    private fun create(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        title: String,
+        tooltip: String,
+    ): COpaquePointer =
+        pixels.usePinned { pinned ->
+            memScoped {
+                val error = alloc<CPointerVar<ByteVar>>()
+                error.value = null
+                val created =
+                    kld_tray_create(
+                        title,
+                        tooltip,
+                        pinned.addressOf(0).reinterpret(),
+                        width,
+                        height,
+                        width * 4,
+                        error.ptr,
+                    )
+                checkTrayError(error.value, "create tray icon")
+                checkNotNull(created) { "The desktop rejected the tray icon" }
             }
         }
 
     private fun updateNative(
         handle: COpaquePointer,
-        icon: Painter,
+        pixels: IntArray,
+        width: Int,
+        height: Int,
         title: String,
         tooltip: String,
     ) {
-        rasterizeWindowIcon(icon, TrayIconSize).use { image ->
-            val pixels = IntArray(image.width * image.height)
-            image.readPixels(pixels)
-            pixels.usePinned { pinned ->
-                memScoped {
-                    val error = alloc<CPointerVar<ByteVar>>()
-                    error.value = null
-                    check(
-                        kld_tray_update(
-                            handle,
-                            title,
-                            tooltip,
-                            pinned.addressOf(0).reinterpret(),
-                            image.width,
-                            image.height,
-                            image.width * 4,
-                            error.ptr,
-                        ) != 0
-                    ) {
-                        checkTrayError(error.value, "update tray icon")
-                        "Could not update the tray icon"
-                    }
+        pixels.usePinned { pinned ->
+            memScoped {
+                val error = alloc<CPointerVar<ByteVar>>()
+                error.value = null
+                check(
+                    kld_tray_update(
+                        handle,
+                        title,
+                        tooltip,
+                        pinned.addressOf(0).reinterpret(),
+                        width,
+                        height,
+                        width * 4,
+                        error.ptr,
+                    ) != 0
+                ) {
                     checkTrayError(error.value, "update tray icon")
+                    "Could not update the tray icon"
                 }
+                checkTrayError(error.value, "update tray icon")
             }
         }
     }

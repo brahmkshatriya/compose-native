@@ -315,6 +315,12 @@ private class AppKitViewHolder<T : NSView>(
     val view: T,
     properties: AppKitInteropProperties,
 ) {
+    init {
+        check(view.superview == null) {
+            "AppKitView factory must return a detached NSView"
+        }
+    }
+
     val wrapperHandle: COpaquePointer =
         checkNotNull(kld_macos_interop_wrapper_create()) {
             "Could not create the AppKit interop wrapper"
@@ -342,14 +348,16 @@ private class AppKitViewHolder<T : NSView>(
         }
 
     init {
-        check(view.superview == null) {
-            "AppKitView factory must return a detached NSView"
+        try {
+            wrapper.addSubview(view)
+            kld_macos_interop_wrapper_set_interactive(
+                wrapperHandle,
+                if (properties.isInteractive) 1 else 0,
+            )
+        } catch (t: Throwable) {
+            kld_macos_interop_wrapper_destroy(wrapperHandle)
+            throw t
         }
-        wrapper.addSubview(view)
-        kld_macos_interop_wrapper_set_interactive(
-            wrapperHandle,
-            if (properties.isInteractive) 1 else 0,
-        )
     }
 
     fun setUpdate(block: (T) -> Unit) {

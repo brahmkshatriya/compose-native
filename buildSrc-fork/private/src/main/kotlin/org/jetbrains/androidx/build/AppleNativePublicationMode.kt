@@ -25,7 +25,8 @@ internal fun Project.isJetBrainsAppleNativeOnlyPublication(): Boolean {
 internal fun Project.isJetBrainsForkRootPublication(): Boolean {
     if (!isJetBrainsFork(this)) return false
     return gradle.startParameter.taskNames.any { taskName ->
-        taskName.substringAfterLast(':') == "publishComposeForkRootsToMavenLocal"
+        taskName.substringAfterLast(':') in
+            setOf("publishComposeForkRootsToMavenLocal", "publishComposeJvmForkRootsToMavenLocal")
     }
 }
 

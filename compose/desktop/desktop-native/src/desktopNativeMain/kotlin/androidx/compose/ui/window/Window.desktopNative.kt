@@ -8,14 +8,13 @@
 
 package androidx.compose.ui.window
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ComposableOpenTarget
 import androidx.compose.runtime.DisposableEffect
@@ -37,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.ProvideSystemTheme
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTransferData
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -53,9 +51,11 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.platform.PlatformGraphicsContext
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.DesktopNativePointerIcon
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -64,7 +64,9 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.isDialogAnimationEnabled
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.FrameRecomposer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalPlatformAccentColor
 import androidx.compose.ui.platform.PlatformArchitectureComponentsOwner
 import androidx.compose.ui.platform.PlatformContext
@@ -100,6 +102,7 @@ import androidx.compose.ui.viewinterop.createNativePlatformViewHost
 import cnames.structs.SDL_Cursor
 import cnames.structs.SDL_Window
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -131,11 +134,12 @@ import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import nativedesktop.*
 import org.jetbrains.skiko.SkiaLayer
@@ -183,6 +187,7 @@ import sdl3.SDL_EVENT_WINDOW_RESTORED
 import sdl3.SDL_EVENT_WINDOW_SHOWN
 import sdl3.SDL_Event
 import sdl3.SDL_GetCurrentDisplayMode
+import sdl3.SDL_GetCurrentVideoDriver
 import sdl3.SDL_GetDisplayForPoint
 import sdl3.SDL_GetDisplayForWindow
 import sdl3.SDL_GetDisplayUsableBounds
@@ -235,6 +240,7 @@ import sdl3.SDL_WINDOW_FULLSCREEN
 import sdl3.SDL_WINDOW_HIDDEN
 import sdl3.SDL_WINDOW_HIGH_PIXEL_DENSITY
 import sdl3.SDL_WINDOW_MAXIMIZED
+import sdl3.SDL_WINDOW_MINIMIZED
 import sdl3.SDL_WINDOW_RESIZABLE
 import sdl3.SDL_WINDOW_TRANSPARENT
 import sdl3.SDL_WaitEventTimeout
@@ -261,9 +267,11 @@ enum class WindowPlacement {
 }
 
 internal val NativeTitleBarHeight = 36.dp
+private val DefaultMacOsCaptionButtonClusterWidth = 78.dp
 private val NativeWindowCornerRadius = 6.dp
 private const val NativeResizeBorder = 6
 private val IsLinuxHost = NativePlatform.osFamily == OsFamily.LINUX
+private val IsMacOsHost = NativePlatform.osFamily == OsFamily.MACOSX
 private val IsWindowsHost = NativePlatform.osFamily == OsFamily.WINDOWS
 
 internal data class ClientFrameInsets(
@@ -336,7 +344,10 @@ internal fun nativeResizeStyleEnabled(resizable: Boolean, placement: WindowPlace
     nativeResizeEnabled(resizable, placement) ||
         (resizable &&
             placement == WindowPlacement.Maximized &&
-            PlatformKeepsResizableStyleWhenMaximized)
+            PlatformKeepsResizableStyleWhenMaximized) ||
+        (resizable &&
+            placement == WindowPlacement.Fullscreen &&
+            PlatformKeepsResizableStyleInFullscreen)
 
 internal fun placementAfterExitingFullscreen(previous: WindowPlacement): WindowPlacement =
     previous.takeUnless { it == WindowPlacement.Fullscreen } ?: WindowPlacement.Floating
@@ -347,6 +358,99 @@ internal fun placementAfterExternalFullscreenExit(
     previous: WindowPlacement,
 ): WindowPlacement =
     if (isMaximized) WindowPlacement.Maximized else placementAfterExitingFullscreen(previous)
+
+internal fun placementAfterCaptionMaximizeToggle(
+    current: WindowPlacement,
+    isMaximized: Boolean,
+    beforeFullscreen: WindowPlacement,
+): WindowPlacement =
+    when {
+        current == WindowPlacement.Fullscreen -> placementAfterExitingFullscreen(beforeFullscreen)
+        current == WindowPlacement.Maximized || isMaximized -> WindowPlacement.Floating
+        else -> WindowPlacement.Maximized
+    }
+
+internal data class NativeCaptionButtonExclusions(
+    val leadingPx: Float,
+    val trailingPx: Float,
+)
+
+internal fun calculateNativeCaptionButtonExclusions(
+    boundsPx: Rect?,
+    windowPixelWidth: Int,
+    density: Float,
+    fallbackAtStart: Boolean,
+): NativeCaptionButtonExclusions {
+    val safeDensity = density.takeIf { it > 0f } ?: 1f
+    if (boundsPx == null || boundsPx.width <= 0f || boundsPx.height <= 0f || windowPixelWidth <= 0) {
+        val fallbackPx = DefaultMacOsCaptionButtonClusterWidth.value * safeDensity
+        return if (fallbackAtStart) {
+            NativeCaptionButtonExclusions(leadingPx = fallbackPx, trailingPx = 0f)
+        } else {
+            NativeCaptionButtonExclusions(leadingPx = 0f, trailingPx = fallbackPx)
+        }
+    }
+    val minPaddingPx = 8f * safeDensity
+    val isAtStart = boundsPx.center.x <= windowPixelWidth / 2f
+    return if (isAtStart) {
+        val trailingPadding = max(boundsPx.left, minPaddingPx)
+        NativeCaptionButtonExclusions(
+            leadingPx = (boundsPx.right + trailingPadding).coerceAtMost(windowPixelWidth.toFloat()),
+            trailingPx = 0f,
+        )
+    } else {
+        val leadingPadding = max(windowPixelWidth - boundsPx.right, minPaddingPx)
+        NativeCaptionButtonExclusions(
+            leadingPx = 0f,
+            trailingPx =
+                (windowPixelWidth - boundsPx.left + leadingPadding).coerceAtMost(
+                    windowPixelWidth.toFloat()
+                ),
+        )
+    }
+}
+
+internal fun isPointInNativeCaptionButtons(
+    point: Offset,
+    drawingInsideTitleBar: Boolean,
+    usesNativeButtons: Boolean,
+    placement: WindowPlacement,
+    boundsPx: Rect?,
+    density: Float,
+): Boolean {
+    if (!drawingInsideTitleBar || !usesNativeButtons || placement == WindowPlacement.Fullscreen) {
+        return false
+    }
+    val rect = boundsPx ?: return false
+    if (rect.width <= 0f || rect.height <= 0f) return false
+    val margin = 4f * density.coerceAtLeast(1f)
+    return point.x >= rect.left - margin &&
+        point.x <= rect.right + margin &&
+        point.y >= rect.top - margin &&
+        point.y <= rect.bottom + margin
+}
+
+internal fun isInternalResizeBorderHit(
+    resizable: Boolean,
+    placement: WindowPlacement,
+    frameInsets: ClientFrameInsets,
+    point: Offset,
+    pixelWidth: Int,
+    pixelHeight: Int,
+    density: Float,
+): Boolean {
+    if (!resizable || placement != WindowPlacement.Floating || frameInsets != ClientFrameInsets.Zero) {
+        return false
+    }
+    val border = NativeResizeBorder * density
+    return point.x < border ||
+        point.x >= pixelWidth - border ||
+        point.y < border ||
+        point.y >= pixelHeight - border
+}
+
+private fun isWaylandVideoDriver(): Boolean =
+    IsLinuxHost && SDL_GetCurrentVideoDriver()?.toKString() == "wayland"
 
 /** Describes which application windows are blocked while a [DialogWindow] is visible. */
 class DialogModalityType private constructor(val name: String) {
@@ -846,8 +950,10 @@ private val LocalNativeApplication =
  * @param focusable whether the window can receive input focus
  * @param alwaysOnTop whether the window stays above other application windows and dialogs
  * @param titleBar how the title bar is presented. [TitleBar.Native] keeps the system title bar.
- *   [TitleBar.Auto] and [TitleBar.Custom] extend the client area into the title bar and draw
- *   caption controls in Compose. This has no effect on undecorated windows.
+ *   [TitleBar.Auto] extends the client area into the title bar with platform-default caption
+ *   controls (native traffic lights on macOS, Compose-drawn controls on Linux and Windows), while
+ *   [TitleBar.Custom] draws caller-provided caption controls in Compose. This has no effect on
+ *   undecorated windows.
  * @param onPreviewKeyEvent invoked before a key event is dispatched to [content]. Return true to
  *   consume the event.
  * @param onKeyEvent invoked after a key event was offered to [content], if it was not consumed.
@@ -1074,41 +1180,11 @@ fun application(
     exitProcessOnExit: Boolean = true,
     content: @Composable ApplicationScope.() -> Unit,
 ) {
-    if (nativeGetEnvironmentVariable("KTNATIVE_INPUT_SELF_TEST") != null) {
-        runNativeInputSelfTests()
-        return
-    }
-    registerSkikoComposeImplementation()
-    configureNativeComposeUiFlags()
-    configureNativeSdlEnvironment()
-    NativeScreenSaverManager.configureDefaultPolicy()
-    check(SDL_Init(sdl3.SDL_INIT_VIDEO)) {
-        "SDL initialization failed: ${SDL_GetError()?.toKString()}"
-    }
-    NativeDesktopIntegration.install()
-    val isWindowSelfTest = nativeGetEnvironmentVariable("KTNATIVE_WINDOW_SELF_TEST") != null
-    if (isWindowSelfTest) NativeWindowSelfTestRootListener.reset()
-    val nativeApplication = NativeApplication()
-    PlatformDispatcherRegistry.installPostDelayedDispatcher(
-        NativeApplicationDispatcher(nativeApplication)
+    runDesktopNativeApplication(
+        exitProcessOnExit = exitProcessOnExit,
+        parentJob = null,
+        content = content,
     )
-    try {
-        nativeApplication.run(
-            when {
-                nativeGetEnvironmentVariable("KTNATIVE_DESKTOP_SELF_TEST") != null ->
-                    NativeDesktopSelfTestContent
-                isWindowSelfTest -> NativeWindowSelfTestContent
-                else -> content
-            }
-        )
-        if (isWindowSelfTest) NativeWindowSelfTestRootListener.checkDisposed()
-    } finally {
-        nativeApplication.close()
-        NativeDesktopIntegration.close()
-        SDL_Quit()
-        clearSkikoComposeImplementation()
-    }
-    if (exitProcessOnExit) exitProcess(0)
 }
 
 /**
@@ -1119,7 +1195,14 @@ fun application(
  * @param content the application-level composable content
  */
 suspend fun awaitApplication(content: @Composable ApplicationScope.() -> Unit) {
-    application(exitProcessOnExit = false, content = content)
+    val context = currentCoroutineContext()
+    context.ensureActive()
+    runDesktopNativeApplication(
+        exitProcessOnExit = false,
+        parentJob = context[Job],
+        content = content,
+    )
+    currentCoroutineContext().ensureActive()
 }
 
 /**
@@ -1133,6 +1216,68 @@ fun CoroutineScope.launchApplication(content: @Composable ApplicationScope.() ->
     launch {
         awaitApplication(content)
     }
+
+private fun runDesktopNativeApplication(
+    exitProcessOnExit: Boolean,
+    parentJob: Job?,
+    content: @Composable ApplicationScope.() -> Unit,
+) {
+    if (nativeGetEnvironmentVariable("KTNATIVE_INPUT_SELF_TEST") != null) {
+        runNativeInputSelfTests()
+        return
+    }
+    registerSkikoComposeImplementation()
+    var sdlInitialized = false
+    var desktopIntegrationInstalled = false
+    var nativeApplication: NativeApplication? = null
+    var completionHandle: DisposableHandle? = null
+    var restoreMainDispatcher: (() -> Unit)? = null
+    var previousPostDelayedDispatcher: CoroutineContext? = null
+    try {
+        configureNativeComposeUiFlags()
+        configureNativeSdlEnvironment()
+        NativeScreenSaverManager.configureDefaultPolicy()
+        check(SDL_Init(sdl3.SDL_INIT_VIDEO)) {
+            "SDL initialization failed: ${SDL_GetError()?.toKString()}"
+        }
+        sdlInitialized = true
+        NativeDesktopIntegration.install()
+        desktopIntegrationInstalled = true
+        val isWindowSelfTest = nativeGetEnvironmentVariable("KTNATIVE_WINDOW_SELF_TEST") != null
+        if (isWindowSelfTest) NativeWindowSelfTestRootListener.reset()
+        val app = NativeApplication()
+        nativeApplication = app
+        completionHandle = parentJob?.invokeOnCompletion { app.exitApplication() }
+        restoreMainDispatcher =
+            NativeDesktopMainDispatcherInstaller.install(app.mainDispatcher)
+        previousPostDelayedDispatcher = PlatformDispatcherRegistry.postDelayedDispatcher()
+        PlatformDispatcherRegistry.installPostDelayedDispatcher(app.mainDispatcher)
+        app.run(
+            when {
+                nativeGetEnvironmentVariable("KTNATIVE_DESKTOP_SELF_TEST") != null ->
+                    NativeDesktopSelfTestContent
+                isWindowSelfTest -> NativeWindowSelfTestContent
+                else -> content
+            }
+        )
+        if (isWindowSelfTest) NativeWindowSelfTestRootListener.checkDisposed()
+    } finally {
+        completionHandle?.dispose()
+        nativeApplication?.close()
+        previousPostDelayedDispatcher?.let {
+            PlatformDispatcherRegistry.installPostDelayedDispatcher(it)
+        }
+        restoreMainDispatcher?.invoke()
+        if (desktopIntegrationInstalled) {
+            NativeDesktopIntegration.close()
+        }
+        if (sdlInitialized) {
+            SDL_Quit()
+        }
+        clearSkikoComposeImplementation()
+    }
+    if (exitProcessOnExit) exitProcess(0)
+}
 
 private object NativeWindowSelfTestRootListener : PlatformContext.RootForTestListener {
     private val activeRoots = mutableSetOf<PlatformRootForTest>()
@@ -1291,13 +1436,6 @@ private class NativeSystemThemeObserver(colorSchemeEventType: UInt, accentColorE
     }
 }
 
-private class NativeApplicationDispatcher(private val application: NativeApplication) :
-    CoroutineDispatcher() {
-    override fun dispatch(context: CoroutineContext, block: Runnable) {
-        application.dispatchToHost { block.run() }
-    }
-}
-
 internal class NativeApplication : ApplicationScope {
     private companion object {
         const val IdleWaitTimeoutMillis = 50
@@ -1308,7 +1446,9 @@ internal class NativeApplication : ApplicationScope {
     private val windows = mutableListOf<NativeWindowHost>()
     private var testRootListener: PlatformContext.RootForTestListener? = null
     private val running = atomic(true)
+    private val closed = atomic(false)
     private val frameRequested = atomic(true)
+    private val hostWakeRequested = atomic(false)
     private val applicationLayoutDirty = atomic(true)
     var frameDispatchInProgress = false
         private set
@@ -1330,32 +1470,27 @@ internal class NativeApplication : ApplicationScope {
             requestHostWork = ::requestFrame,
         )
     internal val screenSaverManager = NativeScreenSaverManager()
+    private class HostTask(
+        val run: () -> Unit,
+        val onCancel: ((Throwable) -> Unit)? = null,
+    )
+
     private val hostTaskLock = SynchronizedObject()
-    private val hostTasks = ArrayDeque<() -> Unit>()
-    private val eventWatchReference = StableRef.create(this)
+    private val hostTasks = ArrayDeque<HostTask>()
+    private var eventWatchReference: StableRef<NativeApplication>? = null
     private var eventWatchHandle: COpaquePointer? = null
-    private val wakeEventType =
-        SDL_RegisterEvents(1).also { eventType ->
-            check(eventType != 0u) {
-                "Could not register the Compose SDL wake event: ${SDL_GetError()?.toKString()}"
-            }
-        }
-    private val systemThemeEventType =
-        SDL_RegisterEvents(1).also { eventType ->
-            check(eventType != 0u) {
-                "Could not register the Compose system-theme event: ${SDL_GetError()?.toKString()}"
-            }
-        }
-    private val systemAccentEventType =
-        SDL_RegisterEvents(1).also { eventType ->
-            check(eventType != 0u) {
-                "Could not register the Compose system-accent event: ${SDL_GetError()?.toKString()}"
-            }
-        }
-    private val systemThemeObserver =
-        NativeSystemThemeObserver(systemThemeEventType, systemAccentEventType)
-    internal val systemDarkThemeState = mutableStateOf(systemThemeObserver.current)
-    internal val systemAccentColorState = mutableStateOf(systemThemeObserver.accent)
+    private var wakeEventType: UInt = 0u
+    private var systemThemeEventType: UInt = 0u
+    private var systemAccentEventType: UInt = 0u
+    private var systemThemeObserver: NativeSystemThemeObserver? = null
+    internal val systemDarkThemeState = mutableStateOf<Boolean?>(null)
+    internal val systemAccentColorState = mutableStateOf<Color?>(null)
+
+    internal val mainDispatcher =
+        NativeHostMainDispatcher(
+            isHostThread = ::isHostThread,
+            dispatchToHost = ::dispatchToHost,
+        )
 
     // FrameRecomposer and SnapshotStateObserver must run on the SDL host thread.
     // Unconfined can resume state collectors directly on an audio/background
@@ -1364,18 +1499,47 @@ internal class NativeApplication : ApplicationScope {
     // SnapshotStateObserver multi-threaded access exception.
     val frameRecomposer =
         FrameRecomposer(
-            coroutineContext = NativeApplicationDispatcher(this),
+            coroutineContext = mainDispatcher,
             invalidate = ::requestFrame,
         )
 
     init {
-        NativeDesktopIntegration.updateSystemTheme(systemDarkThemeState.value)
-        eventWatchHandle =
-            checkNotNull(
-                kgl_event_watch_add(NativeApplicationEventWatch, eventWatchReference.asCPointer())
-            ) {
-                "Could not register the SDL live-resize event watch"
-            }
+        try {
+            wakeEventType =
+                SDL_RegisterEvents(1).also { eventType ->
+                    check(eventType != 0u) {
+                        "Could not register the Compose SDL wake event: ${SDL_GetError()?.toKString()}"
+                    }
+                }
+            systemThemeEventType =
+                SDL_RegisterEvents(1).also { eventType ->
+                    check(eventType != 0u) {
+                        "Could not register the Compose system-theme event: ${SDL_GetError()?.toKString()}"
+                    }
+                }
+            systemAccentEventType =
+                SDL_RegisterEvents(1).also { eventType ->
+                    check(eventType != 0u) {
+                        "Could not register the Compose system-accent event: ${SDL_GetError()?.toKString()}"
+                    }
+                }
+            val observer = NativeSystemThemeObserver(systemThemeEventType, systemAccentEventType)
+            systemThemeObserver = observer
+            systemDarkThemeState.value = observer.current
+            systemAccentColorState.value = observer.accent
+            NativeDesktopIntegration.updateSystemTheme(systemDarkThemeState.value)
+            val reference = StableRef.create(this)
+            eventWatchReference = reference
+            eventWatchHandle =
+                checkNotNull(
+                    kgl_event_watch_add(NativeApplicationEventWatch, reference.asCPointer())
+                ) {
+                    "Could not register the SDL live-resize event watch"
+                }
+        } catch (t: Throwable) {
+            close()
+            throw t
+        }
     }
 
     override fun exitApplication() {
@@ -1384,12 +1548,16 @@ internal class NativeApplication : ApplicationScope {
     }
 
     fun close() {
+        closeHostTasks()
         prefetchScheduler.dispose()
         screenSaverManager.close()
         eventWatchHandle?.let(::kgl_event_watch_remove)
         eventWatchHandle = null
-        eventWatchReference.dispose()
-        systemThemeObserver.close()
+        eventWatchReference?.dispose()
+        eventWatchReference = null
+        systemThemeObserver?.close()
+        systemThemeObserver = null
+        frameRecomposer.close()
         NativeDesktopIntegration.updateSystemTheme(null)
     }
 
@@ -1420,13 +1588,19 @@ internal class NativeApplication : ApplicationScope {
         return window.captureCurrentFrame(boundsInWindow)
     }
 
-    fun requestFrame() {
-        if (!frameRequested.compareAndSet(expect = false, update = true)) return
+    private fun pushWakeEvent() {
+        if (closed.value) return
         memScoped {
             val event = alloc<SDL_Event>()
             event.type = wakeEventType
             SDL_PushEvent(event.ptr)
         }
+    }
+
+    fun requestFrame() {
+        if (closed.value) return
+        if (!frameRequested.compareAndSet(expect = false, update = true)) return
+        pushWakeEvent()
     }
 
     private fun currentTimeNanos(counter: ULong = SDL_GetPerformanceCounter()): Long {
@@ -1444,7 +1618,19 @@ internal class NativeApplication : ApplicationScope {
     }
 
     fun dispatchToHost(block: () -> Unit) {
-        synchronized(hostTaskLock) { hostTasks.addLast(block) }
+        val enqueued =
+            synchronized(hostTaskLock) {
+                if (closed.value) {
+                    false
+                } else {
+                    hostTasks.addLast(HostTask(run = block))
+                    true
+                }
+            }
+        if (!enqueued) return
+        if (hostWakeRequested.compareAndSet(expect = false, update = true)) {
+            pushWakeEvent()
+        }
         requestFrame()
     }
 
@@ -1452,17 +1638,39 @@ internal class NativeApplication : ApplicationScope {
     fun isHostThread(): Boolean = Worker.current.id == hostWorkerId
 
     fun <T> dispatchToHostBlocking(block: () -> T): T {
+        if (closed.value) throw IllegalStateException("NativeApplication is closed")
         if (isHostThread()) return block()
         val result = BlockingHostTaskResult<T>()
-        dispatchToHost {
-            try {
-                result.value = block()
-            } catch (failure: Throwable) {
-                result.failure = failure
-            } finally {
-                result.completed.value = true
+        val enqueued =
+            synchronized(hostTaskLock) {
+                if (closed.value) {
+                    false
+                } else {
+                    hostTasks.addLast(
+                        HostTask(
+                            run = {
+                                try {
+                                    result.value = block()
+                                } catch (failure: Throwable) {
+                                    result.failure = failure
+                                } finally {
+                                    result.completed.value = true
+                                }
+                            },
+                            onCancel = { failure ->
+                                result.failure = failure
+                                result.completed.value = true
+                            },
+                        )
+                    )
+                    true
+                }
             }
+        if (!enqueued) throw IllegalStateException("NativeApplication is closed")
+        if (hostWakeRequested.compareAndSet(expect = false, update = true)) {
+            pushWakeEvent()
         }
+        requestFrame()
         while (!result.completed.value) nativeSleepMicroseconds(1_000u)
         result.failure?.let { throw it }
         @Suppress("UNCHECKED_CAST")
@@ -1472,16 +1680,31 @@ internal class NativeApplication : ApplicationScope {
     fun hasPendingTestWork(host: NativeWindowHost): Boolean =
         frameRecomposer.hasPendingWork() || applicationLayoutDirty.value || host.hasPendingHostWork
 
-    private fun hasHostTasks(): Boolean = synchronized(hostTaskLock) { hostTasks.isNotEmpty() }
+    private fun hasHostTasks(): Boolean =
+        synchronized(hostTaskLock) { !closed.value && hostTasks.isNotEmpty() }
 
     private fun drainHostTasks() {
+        hostWakeRequested.value = false
         while (true) {
             val task =
                 synchronized(hostTaskLock) {
-                    if (hostTasks.isEmpty()) null else hostTasks.removeFirst()
+                    if (closed.value || hostTasks.isEmpty()) null else hostTasks.removeFirst()
                 } ?: return
-            task()
+            task.run()
         }
+    }
+
+    private fun closeHostTasks() {
+        val pending = mutableListOf<HostTask>()
+        synchronized(hostTaskLock) {
+            closed.value = true
+            hostWakeRequested.value = false
+            while (hostTasks.isNotEmpty()) {
+                pending += hostTasks.removeFirst()
+            }
+        }
+        val failure = IllegalStateException("NativeApplication is closed")
+        pending.forEach { task -> task.onCancel?.invoke(failure) }
     }
 
     private fun requestApplicationLayout() {
@@ -1504,7 +1727,15 @@ internal class NativeApplication : ApplicationScope {
         if (!isHostThread()) return
         val value = event.pointed
         if (value.type != SDL_EVENT_WINDOW_EXPOSED.toUInt()) return
-        windows.firstOrNull { it.owns(value) }?.renderExposedFrame(0, 0)
+        val target = windows.firstOrNull { it.owns(value) } ?: return
+        // On Windows/macOS live resize can block inside SDL_PollEvent, requiring synchronous
+        // exposed-frame drawing. On Linux the event loop stays live, so defer drawing until
+        // queued MAXIMIZED/RESTORED/RESIZED events are drained and composition has advanced.
+        if (IsLinuxHost) {
+            target.scheduleExposedRender()
+        } else {
+            target.renderExposedFrame(0, 0)
+        }
     }
 
     private fun dispatchSdlEvent(event: SDL_Event) {
@@ -1547,99 +1778,117 @@ internal class NativeApplication : ApplicationScope {
                 invalidateLayout = ::requestApplicationLayout,
                 invalidateDraw = ::requestFrame,
             )
-        applicationScene.setContent {
-            ProvideSystemTheme(systemDarkThemeState.value) {
-                androidx.compose.runtime.CompositionLocalProvider(
-                    LocalPlatformAccentColor provides systemAccentColorState.value,
-                    LocalNativeApplication provides this,
-                ) {
-                    content(this@NativeApplication)
-                }
-            }
-        }
-
-        var composed = false
-        memScoped {
-            val event = alloc<SDL_Event>()
-            while (running.value) {
-                val immediateWork = hasImmediateWork(applicationScene)
-                val frameDelay =
-                    if (immediateWork) {
-                        frameRateManager.delayMillis(SDL_GetPerformanceCounter())
-                    } else {
-                        0
-                    }
-                val timeout =
-                    when {
-                        !immediateWork -> IdleWaitTimeoutMillis
-                        frameDelay > 0 -> frameDelay
-                        else -> 0
-                    }
-                if (SDL_WaitEventTimeout(event.ptr, timeout)) {
-                    dispatchSdlEvent(event)
-                }
-                while (SDL_PollEvent(event.ptr)) {
-                    dispatchSdlEvent(event)
-                }
-
-                drainHostTasks()
-                NativeDesktopIntegration.pollEvents()
-                NativeTrayRegistry.poll()
-                if (NativeDesktopIntegration.pollAccessibility()) {
-                    windows.toList().forEach { it.onAccessibilityBusConnected() }
-                }
-
-                if (
-                    hasImmediateWork(applicationScene) &&
-                        frameRateManager.delayMillis(SDL_GetPerformanceCounter()) > 0
-                ) {
-                    continue
-                }
-
-                val requested = frameRequested.getAndSet(false)
-                val recomposerPending = frameRecomposer.hasPendingWork()
-                val layoutPending =
-                    applicationLayoutDirty.value || applicationScene.hasPendingMeasureOrLayout
-                val windowPending = windows.any { it.hasPendingRender }
-                if (requested || recomposerPending || layoutPending || windowPending) {
-                    val counter = SDL_GetPerformanceCounter()
-                    frameRateManager.onFrameStarted(counter)
-                    if (recomposerPending) {
-                        performFrame(counter)
-                    }
-                    if (
-                        applicationLayoutDirty.getAndSet(false) ||
-                            applicationScene.hasPendingMeasureOrLayout
+        try {
+            applicationScene.setContent {
+                ProvideSystemTheme(systemDarkThemeState.value) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalPlatformAccentColor provides systemAccentColorState.value,
+                        LocalNativeApplication provides this,
                     ) {
-                        applicationScene.measureAndLayout()
+                        content(this@NativeApplication)
                     }
-                    composed = true
-                    windows.toList().filter { it.hasPendingRender }.forEach { it.render() }
-                    frameRateManager.applyPendingVote()
                 }
+            }
 
-                if (
-                    prefetchScheduler.hasWorkScheduled &&
-                        !hasHostTasks() &&
-                        !frameRecomposer.hasPendingWork() &&
-                        !applicationLayoutDirty.value &&
-                        !applicationScene.hasPendingMeasureOrLayout &&
-                        windows.none { it.hasPendingRender }
-                ) {
-                    prefetchScheduler.executePending()
-                }
+            var composed = false
+            memScoped {
+                val event = alloc<SDL_Event>()
+                while (running.value) {
+                    val immediateWork = hasImmediateWork(applicationScene)
+                    val frameDelay =
+                        if (immediateWork) {
+                            frameRateManager.delayMillis(SDL_GetPerformanceCounter())
+                        } else {
+                            0
+                        }
+                    val timeout =
+                        when {
+                            hasHostTasks() -> 0
+                            !immediateWork -> IdleWaitTimeoutMillis
+                            frameDelay > 0 -> frameDelay
+                            else -> 0
+                        }
+                    if (SDL_WaitEventTimeout(event.ptr, timeout)) {
+                        dispatchSdlEvent(event)
+                    }
+                    while (SDL_PollEvent(event.ptr)) {
+                        dispatchSdlEvent(event)
+                    }
 
-                if (composed && windows.isEmpty() && !NativeTrayRegistry.hasRegistrations) {
-                    running.value = false
+                    drainHostTasks()
+                    NativeDesktopIntegration.pollEvents()
+                    NativeTrayRegistry.poll()
+                    if (NativeDesktopIntegration.pollAccessibility()) {
+                        windows.toList().forEach { it.onAccessibilityBusConnected() }
+                    }
+
+                    if (
+                        hasImmediateWork(applicationScene) &&
+                            frameRateManager.delayMillis(SDL_GetPerformanceCounter()) > 0
+                    ) {
+                        continue
+                    }
+
+                    val requested = frameRequested.getAndSet(false)
+                    windows.toList().forEach { it.syncMetricsBeforeFrame() }
+                    val recomposerPending = frameRecomposer.hasPendingWork()
+                    val layoutPending =
+                        applicationLayoutDirty.value || applicationScene.hasPendingMeasureOrLayout
+                    val windowPending = windows.any { it.hasPendingRender }
+                    if (requested || recomposerPending || layoutPending || windowPending) {
+                        val counter = SDL_GetPerformanceCounter()
+                        frameRateManager.onFrameStarted(counter)
+                        if (recomposerPending) {
+                            performFrame(counter)
+                        }
+                        if (
+                            applicationLayoutDirty.getAndSet(false) ||
+                                applicationScene.hasPendingMeasureOrLayout
+                        ) {
+                            applicationScene.measureAndLayout()
+                        }
+                        composed = true
+                        windows.toList().filter { it.hasPendingRender }.forEach { it.render() }
+                        frameRateManager.applyPendingVote()
+                    }
+
+                    if (
+                        prefetchScheduler.hasWorkScheduled &&
+                            !hasHostTasks() &&
+                            !frameRecomposer.hasPendingWork() &&
+                            !applicationLayoutDirty.value &&
+                            !applicationScene.hasPendingMeasureOrLayout &&
+                            windows.none { it.hasPendingRender }
+                    ) {
+                        prefetchScheduler.executePending()
+                    }
+
+                    if (composed && windows.isEmpty() && !NativeTrayRegistry.hasRegistrations) {
+                        running.value = false
+                    }
+                    if (hasImmediateWork(applicationScene)) requestFrame()
                 }
-                if (hasImmediateWork(applicationScene)) requestFrame()
+            }
+        } finally {
+            closeHostTasks()
+            try {
+                applicationScene.close()
+            } finally {
+                try {
+                    windows.toList().forEach(::remove)
+                } finally {
+                    try {
+                        NativeTrayRegistry.closeAll()
+                    } finally {
+                        try {
+                            frameRecomposer.close()
+                        } finally {
+                            closeHostTasks()
+                        }
+                    }
+                }
             }
         }
-
-        applicationScene.close()
-        windows.toList().forEach(::remove)
-        NativeTrayRegistry.closeAll()
-        frameRecomposer.close()
     }
 }
 
@@ -1813,6 +2062,7 @@ private class SdlPlatformContext(
         get() = windowLifecycle.owner
 
     private val cursors = mutableMapOf<SDL_SystemCursor, CPointer<SDL_Cursor>>()
+    private var currentSystemCursor = SDL_SystemCursor.SDL_SYSTEM_CURSOR_DEFAULT
     private var textInputRequest: PlatformTextInputMethodRequest? = null
 
     override fun setPointerIcon(pointerIcon: PointerIcon) {
@@ -1821,8 +2071,32 @@ private class SdlPlatformContext(
                 PointerIcon.Crosshair -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_CROSSHAIR
                 PointerIcon.Text -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_TEXT
                 PointerIcon.Hand -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_POINTER
+                is DesktopNativePointerIcon ->
+                    when (pointerIcon.name) {
+                        "ew-resize", "col-resize" -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_EW_RESIZE
+                        "ns-resize", "row-resize" -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_NS_RESIZE
+                        "nwse-resize" -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_NWSE_RESIZE
+                        "nesw-resize" -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_NESW_RESIZE
+                        "move", "all-scroll" -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_MOVE
+                        "not-allowed" -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_NOT_ALLOWED
+                        "wait" -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_WAIT
+                        "progress" -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_PROGRESS
+                        "crosshair" -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_CROSSHAIR
+                        "text" -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_TEXT
+                        "pointer", "hand" -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_POINTER
+                        else -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_DEFAULT
+                    }
                 else -> SDL_SystemCursor.SDL_SYSTEM_CURSOR_DEFAULT
             }
+        currentSystemCursor = systemCursor
+        applySystemCursor(systemCursor)
+    }
+
+    fun reapplyPointerIcon() {
+        applySystemCursor(currentSystemCursor)
+    }
+
+    private fun applySystemCursor(systemCursor: SDL_SystemCursor) {
         val cursor =
             cursors.getOrPut(systemCursor) {
                 SDL_CreateSystemCursor(systemCursor)
@@ -1861,7 +2135,7 @@ private class SdlPlatformContext(
     }
 
     fun updateTextInputRect(metrics: RenderMetrics) {
-        val focused = textInputRequest?.focusedRectInRoot?.invoke() ?: return
+        val focused = runCatching { textInputRequest?.focusedRectInRoot?.invoke() }.getOrNull() ?: return
         memScoped {
             val rect = alloc<SDL_Rect>()
             rect.x = metrics.frameInsets.left + (focused.left / metrics.inputScaleX).roundToInt()
@@ -1967,6 +2241,11 @@ internal class NativeWindowHost(
     private var gpuInteropRegistry: GpuInteropRegistry? = null
     private var nativePlatformViewHost: NativePlatformViewHost? = null
     private var scene: androidx.compose.ui.scene.ComposeScene? = null
+    private var chromeScene: androidx.compose.ui.scene.ComposeScene? = null
+    private val captionButtonBounds = mutableMapOf<Int, Rect>()
+    private var chromePointerCaptured = false
+    private var chromeHovered = false
+    private var menuBarHeightPx by mutableIntStateOf(0)
     private var metrics: RenderMetrics? = null
     private var windowWidth = 1
     private var windowHeight = 1
@@ -2036,7 +2315,9 @@ internal class NativeWindowHost(
         get() =
             hasPendingRender ||
                 scene?.hasPendingMeasureOrLayout == true ||
-                scene?.hasInvalidations() == true
+                scene?.hasInvalidations() == true ||
+                chromeScene?.hasPendingMeasureOrLayout == true ||
+                chromeScene?.hasInvalidations() == true
 
     fun captureCurrentFrame(boundsInWindow: Rect?): ImageBitmap {
         val currentMetrics = checkNotNull(metrics) { "The SDL window has no render metrics" }
@@ -2107,6 +2388,7 @@ internal class NativeWindowHost(
     private var configuredClientFrameInsets = ClientFrameInsets.Zero
     private var platformCaptionButtonWidthPx by mutableIntStateOf(0)
     private var platformTitleBarHeightPx by mutableIntStateOf(0)
+    private var nativeCaptionButtonsBoundsPx by mutableStateOf<Rect?>(null)
     private val measuredCaptionButtonHeightsPx = IntArray(3)
     private var customTitleBarHeightPx by mutableIntStateOf(0)
     private var windowShadowRefreshPending = false
@@ -2116,6 +2398,17 @@ internal class NativeWindowHost(
     private var placementBeforeFullscreen = WindowPlacement.Floating
     private var maximizeRequestPending = false
     private var placementAfterFullscreenExit: WindowPlacement? = null
+    private var pendingWaylandPlacement: WindowPlacement? = null
+    private var waylandDriver = false
+    private var savedFloatingWidth = 1
+    private var savedFloatingHeight = 1
+    private var pendingWaylandMove = false
+    private var ignoreNextPrimaryRelease = false
+    private var pendingMoveStartX = 0
+    private var pendingMoveStartY = 0
+    private var lastTitleBarClickCounter = 0uL
+    private var lastTitleBarClickX = 0
+    private var lastTitleBarClickY = 0
     private var currentMinimized = false
     private var currentPosition: WindowPosition = WindowPosition.PlatformDefault
     // Last placement and size requested through composition that the host has already consumed.
@@ -2145,7 +2438,24 @@ internal class NativeWindowHost(
             isRenderable &&
                 (renderScheduled.value ||
                     forcedRenderScheduled.value ||
-                    scene?.hasInvalidations() == true)
+                    scene?.hasInvalidations() == true ||
+                    chromeScene?.hasInvalidations() == true)
+
+    fun scheduleExposedRender() {
+        forcedRenderScheduled.value = true
+        requestRender()
+    }
+
+    fun syncMetricsBeforeFrame() {
+        if (!isRenderable) return
+        val window = sdlWindow ?: return
+        val nativeScene = scene ?: return
+        val nextMetrics = queryMetrics(window)
+        if (nextMetrics != metrics) {
+            applyMetricsUpdate(window, nativeScene, nextMetrics)
+            forcedRenderScheduled.value = true
+        }
+    }
 
     fun renderExposedFrame(widthHint: Int, heightHint: Int) {
         // Native window updates in a SideEffect can synchronously dispatch expose
@@ -2239,6 +2549,47 @@ internal class NativeWindowHost(
         closeRequest: () -> Unit,
         content: @Composable () -> Unit,
     ) {
+        try {
+            openWindow(
+                parentComposition = parentComposition,
+                title = title,
+                icon = icon,
+                visible = visible,
+                transparent = transparent,
+                undecorated = undecorated,
+                resizable = resizable,
+                enabled = enabled,
+                focusable = focusable,
+                alwaysOnTop = alwaysOnTop,
+                titleBar = titleBar,
+                onPreviewKeyEvent = onPreviewKeyEvent,
+                onKeyEvent = onKeyEvent,
+                closeRequest = closeRequest,
+                content = content,
+            )
+        } catch (t: Throwable) {
+            close()
+            throw t
+        }
+    }
+
+    private fun openWindow(
+        parentComposition: androidx.compose.runtime.CompositionContext,
+        title: String,
+        icon: Painter?,
+        visible: Boolean,
+        transparent: Boolean,
+        undecorated: Boolean,
+        resizable: Boolean,
+        enabled: Boolean,
+        focusable: Boolean,
+        alwaysOnTop: Boolean,
+        titleBar: TitleBar,
+        onPreviewKeyEvent: (KeyEvent) -> Boolean,
+        onKeyEvent: (KeyEvent) -> Boolean,
+        closeRequest: () -> Unit,
+        content: @Composable () -> Unit,
+    ) {
         this.closeRequest = closeRequest
         val initialSize = state.size
         consumedPlacementRequest = state.placement
@@ -2251,6 +2602,9 @@ internal class NativeWindowHost(
             if (initialSize.height.isSpecified)
                 initialSize.height.value.roundToInt().coerceAtLeast(1)
             else defaultSize.second
+        savedFloatingWidth = windowWidth
+        savedFloatingHeight = windowHeight
+        waylandDriver = isWaylandVideoDriver()
         if (!initialSize.width.isSpecified || !initialSize.height.isSpecified) {
             state.size = DpSize(windowWidth.dp, windowHeight.dp)
         }
@@ -2427,6 +2781,15 @@ internal class NativeWindowHost(
                 invalidateLayout = ::requestRender,
                 invalidateDraw = ::requestRender,
             )
+        val nativeChromeScene =
+            CanvasLayersComposeScene(
+                frameRecomposer = application.frameRecomposer,
+                density = Density(initialMetrics.density),
+                size = IntSize(initialMetrics.pixelWidth, initialMetrics.pixelHeight),
+                platformContext = platformContext,
+                invalidateLayout = ::requestRender,
+                invalidateDraw = ::requestRender,
+            )
         platformContext.windowInfo.isWindowFocused =
             focusable && SDL_GetWindowFlags(window) and sdl3.SDL_WINDOW_INPUT_FOCUS != 0uL
         platformContext.updateLifecycle(
@@ -2437,6 +2800,7 @@ internal class NativeWindowHost(
         accessibility.open(title)
         updateAccessibility(initialMetrics)
         scene = nativeScene
+        chromeScene = nativeChromeScene
         nativePlatformViewHost?.setInteropHitTest { surfacePosition ->
             val currentMetrics = metrics ?: return@setInteropHitTest null
             nativeScene.hitTestInteropTarget(
@@ -2446,18 +2810,71 @@ internal class NativeWindowHost(
                 )
             )
         }
-        nativeLayer.setNativeRenderDelegate { canvas, _, _, _ ->
+        nativeLayer.setNativeRenderDelegate { canvas, surfaceW, surfaceH, _ ->
             canvas.clear(if (hasTransparentWindowBuffer) 0x00000000 else 0xFF000000.toInt())
             val currentMetrics = metrics
-            if (currentMetrics == null || currentMetrics.frameInsetsPx == ClientFrameInsets.Zero) {
-                nativeScene.draw(canvas.asComposeCanvas())
-            } else {
-                canvas.save()
-                canvas.translate(
-                    currentMetrics.frameInsetsPx.left.toFloat(),
-                    currentMetrics.frameInsetsPx.top.toFloat(),
-                )
-                nativeScene.draw(canvas.asComposeCanvas())
+            val hasFrameInsets =
+                currentMetrics != null && currentMetrics.frameInsetsPx != ClientFrameInsets.Zero
+            val contentWidth = (currentMetrics?.pixelWidth ?: surfaceW).toFloat()
+            val contentHeight = (currentMetrics?.pixelHeight ?: surfaceH).toFloat()
+            val density = currentMetrics?.density ?: 1f
+            val drawRoundedFrame =
+                IsLinuxHost &&
+                    isDrawingInsideTitleBar &&
+                    currentPlacement == WindowPlacement.Floating &&
+                    contentWidth > 0f &&
+                    contentHeight > 0f
+            val cornerRadiusPx = NativeWindowCornerRadius.value * density
+            canvas.save()
+            try {
+                if (hasFrameInsets && currentMetrics != null) {
+                    canvas.translate(
+                        currentMetrics.frameInsetsPx.left.toFloat(),
+                        currentMetrics.frameInsetsPx.top.toFloat(),
+                    )
+                }
+                if (drawRoundedFrame) {
+                    canvas.clipRRect(
+                        org.jetbrains.skia.RRect.makeXYWH(
+                            0f,
+                            0f,
+                            contentWidth,
+                            contentHeight,
+                            cornerRadiusPx,
+                        ),
+                        antiAlias = true,
+                    )
+                }
+                val composeCanvas = canvas.asComposeCanvas()
+                nativeScene.draw(composeCanvas)
+                nativeChromeScene.draw(composeCanvas)
+                if (drawRoundedFrame) {
+                    val strokeWidth = density.coerceAtLeast(1f)
+                    val halfStroke = strokeWidth / 2f
+                    val borderRadius = (cornerRadiusPx - halfStroke).coerceAtLeast(0f)
+                    val borderPaint =
+                        org.jetbrains.skia.Paint().apply {
+                            mode = org.jetbrains.skia.PaintMode.STROKE
+                            this.strokeWidth = strokeWidth
+                            isAntiAlias = true
+                            color = Color.Gray.copy(alpha = 0.38f).toArgb()
+                        }
+                    try {
+                        canvas.drawRRect(
+                            org.jetbrains.skia.RRect.makeXYWH(
+                                halfStroke,
+                                halfStroke,
+                                (contentWidth - strokeWidth).coerceAtLeast(0f),
+                                (contentHeight - strokeWidth).coerceAtLeast(0f),
+                                borderRadius,
+                            ),
+                            borderPaint,
+                        )
+                    } finally {
+                        borderPaint.close()
+                    }
+                }
+            } finally {
                 canvas.restore()
             }
         }
@@ -2477,47 +2894,26 @@ internal class NativeWindowHost(
                         },
                 ) {
                     @Suppress("UNUSED_VARIABLE") val revision = menuBarRevision
-                    val roundedClientFrame =
-                        IsLinuxHost &&
-                            isDrawingInsideTitleBar &&
-                            state.placement == WindowPlacement.Floating
-                    val frameModifier =
-                        if (roundedClientFrame) {
-                            Modifier.fillMaxSize()
-                                .clip(RoundedCornerShape(NativeWindowCornerRadius))
-                                .border(
-                                    width = 1.dp,
-                                    color = Color.Gray.copy(alpha = 0.38f),
-                                    shape = RoundedCornerShape(NativeWindowCornerRadius),
-                                )
-                        } else {
-                            Modifier.fillMaxSize()
-                        }
-                    Box(frameModifier.then(nativePlatformViewHost?.rootModifier ?: Modifier)) {
+                    Box(Modifier.fillMaxSize().then(nativePlatformViewHost?.rootModifier ?: Modifier)) {
                         Column(Modifier.fillMaxSize()) {
-                            NativeWindowMenuBar(menuBarModel)
+                            Box(Modifier.onGloballyPositioned { menuBarHeightPx = it.size.height }) {
+                                NativeWindowMenuBar(menuBarModel)
+                            }
                             Box(Modifier.fillMaxWidth().weight(1f)) {
                                 content()
-                                if (isDrawingInsideTitleBar) {
-                                    if (state.placement == WindowPlacement.Fullscreen) {
-                                        scope.FullscreenClientTitleBarReveal(
-                                            state = state,
-                                            resizable = currentResizable,
-                                            titleBar = currentTitleBar,
-                                            onCloseRequest = closeRequest,
-                                        )
-                                    } else if (PlatformClientTitleBarOutsideFullscreen) {
-                                        scope.ClientTitleBar(
-                                            state = state,
-                                            resizable = currentResizable,
-                                            titleBar = currentTitleBar,
-                                            onCloseRequest = closeRequest,
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
+                }
+            }
+        }
+        nativeChromeScene.setContent(parentComposition) {
+            ProvideSystemTheme(application.systemDarkThemeState.value) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalPlatformAccentColor provides application.systemAccentColorState.value,
+                    LocalNativeWindowHost provides this@NativeWindowHost,
+                ) {
+                    WindowChromeOverlay()
                 }
             }
         }
@@ -2549,18 +2945,13 @@ internal class NativeWindowHost(
             SDL_SetWindowTitle(window, title)
             currentTitle = title
         }
-        // A stable Painter may depend on mutable drawing state, so rerasterize it on every
-        // successful composition update instead of relying on object identity.
-        if (icon != null || currentIcon != null) {
+        if (icon != currentIcon) {
             applyWindowIcon(window, icon)
             currentIcon = icon
         }
         check(transparent == currentTransparent)
         if (visible != currentVisible) {
-            if (visible) SDL_ShowWindow(window) else SDL_HideWindow(window)
-            currentVisible = visible
-            windowShown = visible
-            if (visible) requestRender()
+            applyVisibilityChange(window, visible, requestedMinimized)
         }
         var frameConfigurationChanged = false
         if (undecorated != currentUndecorated) {
@@ -2586,6 +2977,10 @@ internal class NativeWindowHost(
         }
         if (enabled != currentEnabled) {
             currentEnabled = enabled
+            if (!enabled) {
+                clearPointerButtons()
+                touchPoints.clear()
+            }
             requestRender()
         }
         if (focusable != currentFocusable) {
@@ -2603,14 +2998,10 @@ internal class NativeWindowHost(
         val placementRequestChanged = requestedPlacement != consumedPlacementRequest
         consumedPlacementRequest = requestedPlacement
         if (placementRequestChanged && requestedPlacement != currentPlacement) {
-            updateCurrentPlacement(requestedPlacement)
-            applyPlacement()
-            requestRender()
+            requestPlacementTransition(requestedPlacement)
         }
         if (requestedMinimized != currentMinimized) {
-            if (requestedMinimized) SDL_MinimizeWindow(window) else SDL_RestoreWindow(window)
-            currentMinimized = requestedMinimized
-            if (!currentMinimized) requestRender()
+            applyMinimizedChange(window, requestedMinimized)
         }
         platformContext.updateLifecycle(
             isVisible = currentVisible && windowShown,
@@ -2728,13 +3119,16 @@ internal class NativeWindowHost(
                 updateLifecycle()
                 requestRender()
             }
-            SDL_EVENT_WINDOW_EXPOSED.toUInt() -> requestRender()
+            SDL_EVENT_WINDOW_EXPOSED.toUInt() -> scheduleExposedRender()
             SDL_EVENT_WINDOW_HIDDEN.toUInt() -> {
                 windowShown = false
+                clearPointerButtons()
+                touchPoints.clear()
                 updateLifecycle()
             }
             SDL_EVENT_WINDOW_MAXIMIZED.toUInt() -> {
                 maximizeRequestPending = false
+                pendingWaylandPlacement = null
                 placementAfterFullscreenExit = null
                 isMaximized = true
                 applyExternalPlacement(WindowPlacement.Maximized)
@@ -2747,20 +3141,26 @@ internal class NativeWindowHost(
             SDL_EVENT_WINDOW_RESTORED.toUInt() -> {
                 val windowRemainsMaximized =
                     maximizeRequestPending ||
+                        pendingWaylandPlacement == WindowPlacement.Maximized ||
                         sdlWindow?.let { SDL_GetWindowFlags(it) and SDL_WINDOW_MAXIMIZED != 0uL } ==
                             true
                 isMaximized = windowRemainsMaximized
                 currentMinimized = false
+                if (!windowRemainsMaximized) {
+                    pendingWaylandPlacement = null
+                }
                 if (state.placement != WindowPlacement.Fullscreen && !windowRemainsMaximized) {
                     applyExternalPlacement(WindowPlacement.Floating, requestRender = false)
                 }
                 state.isMinimized = false
                 updateLifecycle()
-                requestRender()
+                scheduleExposedRender()
             }
             SDL_EVENT_WINDOW_ENTER_FULLSCREEN.toUInt() -> {
                 maximizeRequestPending = false
+                pendingWaylandPlacement = null
                 placementAfterFullscreenExit = null
+                isMaximized = false
                 applyExternalPlacement(WindowPlacement.Fullscreen)
             }
             SDL_EVENT_WINDOW_LEAVE_FULLSCREEN.toUInt() -> {
@@ -2771,17 +3171,20 @@ internal class NativeWindowHost(
                             sdlWindow?.let { kplatform_window_set_maximized(it, 1) != 0 } == true
                         if (!maximizeAccepted) {
                             maximizeRequestPending = false
+                            pendingWaylandPlacement = null
                             applyExternalPlacement(WindowPlacement.Floating)
-                        } else {
+                        } else if (!waylandDriver) {
                             syncPlacementUiState()
                         }
                     }
                     WindowPlacement.Floating -> {
                         placementAfterFullscreenExit = null
+                        pendingWaylandPlacement = null
                         sdlWindow?.let { kplatform_window_set_maximized(it, 0) }
                         syncPlacementUiState()
                     }
                     else -> {
+                        pendingWaylandPlacement = null
                         val windowIsMaximized =
                             sdlWindow?.let {
                                 SDL_GetWindowFlags(it) and SDL_WINDOW_MAXIMIZED != 0uL
@@ -2803,6 +3206,11 @@ internal class NativeWindowHost(
                 requestRender()
             }
             SDL_EVENT_WINDOW_FOCUS_GAINED.toUInt() -> {
+                if (currentMinimized) {
+                    currentMinimized = false
+                    state.isMinimized = false
+                    forcedRenderScheduled.value = true
+                }
                 platformContext.windowInfo.isWindowFocused = currentFocusable
                 updateLifecycle()
                 requestRender()
@@ -2812,13 +3220,17 @@ internal class NativeWindowHost(
                 updateLifecycle()
                 clearPointerButtons()
                 touchPoints.clear()
-                scene?.cancelPointerInput()
                 requestRender()
             }
-            SDL_EVENT_WINDOW_MOUSE_ENTER.toUInt() ->
+            SDL_EVENT_WINDOW_MOUSE_ENTER.toUInt() -> {
+                refreshPointerPosition()
+                platformContext.reapplyPointerIcon()
                 pointer(PointerEventType.Enter, pointerX, pointerY)
-            SDL_EVENT_WINDOW_MOUSE_LEAVE.toUInt() ->
+            }
+            SDL_EVENT_WINDOW_MOUSE_LEAVE.toUInt() -> {
+                pendingWaylandMove = false
                 pointer(PointerEventType.Exit, pointerX, pointerY)
+            }
             SDL_EVENT_WINDOW_RESIZED.toUInt() -> {
                 applyContentWindowSize(event.window.data1, event.window.data2)
                 requestRender()
@@ -2852,6 +3264,7 @@ internal class NativeWindowHost(
                 if (event.motion.which == UInt.MAX_VALUE) return
                 pointerX = event.motion.x.roundToInt()
                 pointerY = event.motion.y.roundToInt()
+                if (handleWaylandTitleBarMotion(pointerX, pointerY)) return
                 pointer(PointerEventType.Move, pointerX, pointerY)
                 if (dropAccepted) scene?.rootDragAndDropNode?.onMoved(currentDropEvent())
             }
@@ -2884,21 +3297,18 @@ internal class NativeWindowHost(
                 pointerX = event.button.x.roundToInt()
                 pointerY = event.button.y.roundToInt()
                 val button = pointerButton(event.button.button) ?: return
-                setButtonPressed(button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN.toUInt())
+                val isDown = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN.toUInt()
+                if (button == PointerButton.Primary && handleWaylandTitleBarButton(isDown, pointerX, pointerY)) {
+                    return
+                }
+                setButtonPressed(button, isDown)
                 pointer(
-                    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN.toUInt()) {
-                        PointerEventType.Press
-                    } else {
-                        PointerEventType.Release
-                    },
+                    if (isDown) PointerEventType.Press else PointerEventType.Release,
                     pointerX,
                     pointerY,
                     button = button,
                 )
-                if (
-                    event.type == SDL_EVENT_MOUSE_BUTTON_UP.toUInt() &&
-                        button == PointerButton.Primary
-                ) {
+                if (!isDown && button == PointerButton.Primary) {
                     platformContext.nativeDragAndDropManager.pointerRelease()
                 }
             }
@@ -2918,20 +3328,27 @@ internal class NativeWindowHost(
     fun requestClose() = closeRequest()
 
     fun minimize() {
-        sdlWindow?.let { SDL_MinimizeWindow(it) }
+        val window = sdlWindow ?: return
+        if (!SDL_MinimizeWindow(window)) return
+        // Wayland xdg_toplevel does not emit a minimized event back to the client.
+        if (waylandDriver && !currentMinimized) {
+            currentMinimized = true
+            state.isMinimized = true
+            clearPointerButtons()
+            touchPoints.clear()
+            updateLifecycle()
+        }
     }
 
     fun toggleMaximized() {
         val nextPlacement =
-            if (currentPlacement == WindowPlacement.Maximized || isMaximized) {
-                WindowPlacement.Floating
-            } else {
-                WindowPlacement.Maximized
-            }
-        currentPlacement = nextPlacement
-        state.placement = nextPlacement
-        applyPlacement()
-        requestRender()
+            placementAfterCaptionMaximizeToggle(
+                current = currentPlacement,
+                isMaximized = isMaximized,
+                beforeFullscreen = placementBeforeFullscreen,
+            )
+        if (nextPlacement == WindowPlacement.Maximized && !currentResizable) return
+        requestPlacementTransition(nextPlacement)
     }
 
     fun requestFocus(): Boolean {
@@ -2946,7 +3363,7 @@ internal class NativeWindowHost(
             return false
         }
         if (platformContext.windowInfo.isWindowFocused) return true
-        return SDL_RaiseWindow(window)
+        return kplatform_window_activate(window) != 0
     }
 
     private fun contentScreenOriginInPixels(): Offset? {
@@ -3035,10 +3452,12 @@ internal class NativeWindowHost(
                 CaptionButtonType.Close -> 2
             }
         if (bounds == null) {
+            captionButtonBounds.remove(nativeType)
             updateMeasuredCaptionButtonHeight(nativeType, 0)
             kplatform_window_set_caption_button_bounds(window, nativeType, 0, 0, 0, 0, 0)
             return
         }
+        captionButtonBounds[nativeType] = bounds
         val left = floor(bounds.left).toInt()
         val top = floor(bounds.top).toInt()
         val right = ceil(bounds.right).toInt()
@@ -3077,6 +3496,18 @@ internal class NativeWindowHost(
         }
         val currentMetrics = metrics ?: return SDL_HitTestResult.SDL_HITTEST_NORMAL
         val point = currentMetrics.contentPoint(x, y)
+        if (
+            isPointInNativeCaptionButtons(
+                point = point,
+                drawingInsideTitleBar = isDrawingInsideTitleBar,
+                usesNativeButtons = usesNativeCaptionButtons(currentTitleBar),
+                placement = currentPlacement,
+                boundsPx = nativeCaptionButtonsBoundsPx,
+                density = currentMetrics.density,
+            )
+        ) {
+            return SDL_HitTestResult.SDL_HITTEST_NORMAL
+        }
         // Maximized and fullscreen windows fill the workspace and are resized by the window
         // manager, so they never offer resize edges (or the resize cursor that SDL derives
         // from them). Only floating windows expose resize borders.
@@ -3107,10 +3538,22 @@ internal class NativeWindowHost(
             if (top) return SDL_HitTestResult.SDL_HITTEST_RESIZE_TOP
             if (bottom) return SDL_HitTestResult.SDL_HITTEST_RESIZE_BOTTOM
         }
-        return if (draggableAreas.values.any { it.contains(point) }) {
-            SDL_HitTestResult.SDL_HITTEST_DRAGGABLE
-        } else {
+        if (captionButtonBounds.values.any { it.contains(point) }) {
+            return SDL_HitTestResult.SDL_HITTEST_NORMAL
+        }
+        if (!draggableAreas.values.any { it.contains(point) }) {
+            return SDL_HitTestResult.SDL_HITTEST_NORMAL
+        }
+        // On Wayland, SDL_HITTEST_DRAGGABLE starts xdg_toplevel_move immediately on press and
+        // swallows double-clicks. Handle drag threshold + double-click in handle() instead when
+        // xdg_toplevel_move is available.
+        val deferToWaylandInteractiveMove =
+            waylandDriver &&
+                sdlWindow?.let { kplatform_window_supports_interactive_move(it) != 0 } == true
+        return if (deferToWaylandInteractiveMove) {
             SDL_HitTestResult.SDL_HITTEST_NORMAL
+        } else {
+            SDL_HitTestResult.SDL_HITTEST_DRAGGABLE
         }
     }
 
@@ -3122,14 +3565,152 @@ internal class NativeWindowHost(
         scrollDelta: Offset = Offset.Zero,
     ) {
         val currentMetrics = metrics ?: return
-        scene?.sendPointerEvent(
-            eventType = type,
-            position = currentMetrics.contentPoint(x, y),
-            scrollDelta = scrollDelta,
-            buttons = pointerButtons(),
-            keyboardModifiers = platformContext.windowInfo.keyboardModifiers,
-            button = button,
-        )
+        val position = currentMetrics.contentPoint(x, y)
+        val buttons = pointerButtons()
+        val modifiers = platformContext.windowInfo.keyboardModifiers
+        val overlayScene = chromeScene
+        if (overlayScene == null || type == PointerEventType.Scroll) {
+            scene?.sendPointerEvent(
+                eventType = type,
+                position = position,
+                scrollDelta = scrollDelta,
+                buttons = buttons,
+                keyboardModifiers = modifiers,
+                button = button,
+            )
+            return
+        }
+
+        val inInternalResizeBorder =
+            isInternalResizeBorderHit(
+                resizable = currentResizable,
+                placement = currentPlacement,
+                frameInsets = currentMetrics.frameInsets,
+                point = position,
+                pixelWidth = currentMetrics.pixelWidth,
+                pixelHeight = currentMetrics.pixelHeight,
+                density = currentMetrics.density,
+            )
+        val overCaptionButton =
+            !inInternalResizeBorder && captionButtonBounds.values.any { it.contains(position) }
+        val inFullscreenReveal =
+            showsClientFullscreenTitleBarReveal(isDrawingInsideTitleBar, currentTitleBar) &&
+                currentPlacement == WindowPlacement.Fullscreen &&
+                position.y <= (resolvedTitleBarHeightPx(currentMetrics.density) + 16f * currentMetrics.density)
+        val overChrome = overCaptionButton || inFullscreenReveal
+
+        when (type) {
+            PointerEventType.Exit -> {
+                if (chromeHovered) {
+                    overlayScene.sendPointerEvent(
+                        eventType = PointerEventType.Exit,
+                        position = position,
+                        scrollDelta = scrollDelta,
+                        buttons = buttons,
+                        keyboardModifiers = modifiers,
+                        button = button,
+                    )
+                    chromeHovered = false
+                }
+                scene?.sendPointerEvent(
+                    eventType = PointerEventType.Exit,
+                    position = position,
+                    scrollDelta = scrollDelta,
+                    buttons = buttons,
+                    keyboardModifiers = modifiers,
+                    button = button,
+                )
+            }
+            PointerEventType.Press -> {
+                if (overCaptionButton) {
+                    chromePointerCaptured = true
+                    overlayScene.sendPointerEvent(
+                        eventType = type,
+                        position = position,
+                        scrollDelta = scrollDelta,
+                        buttons = buttons,
+                        keyboardModifiers = modifiers,
+                        button = button,
+                    )
+                } else {
+                    scene?.sendPointerEvent(
+                        eventType = type,
+                        position = position,
+                        scrollDelta = scrollDelta,
+                        buttons = buttons,
+                        keyboardModifiers = modifiers,
+                        button = button,
+                    )
+                }
+            }
+            PointerEventType.Release -> {
+                if (chromePointerCaptured) {
+                    overlayScene.sendPointerEvent(
+                        eventType = type,
+                        position = position,
+                        scrollDelta = scrollDelta,
+                        buttons = buttons,
+                        keyboardModifiers = modifiers,
+                        button = button,
+                    )
+                    if (!primaryPressed && !secondaryPressed && !tertiaryPressed && !backPressed && !forwardPressed) {
+                        chromePointerCaptured = false
+                    }
+                } else {
+                    scene?.sendPointerEvent(
+                        eventType = type,
+                        position = position,
+                        scrollDelta = scrollDelta,
+                        buttons = buttons,
+                        keyboardModifiers = modifiers,
+                        button = button,
+                    )
+                }
+            }
+            else -> {
+                if (chromePointerCaptured) {
+                    overlayScene.sendPointerEvent(
+                        eventType = type,
+                        position = position,
+                        scrollDelta = scrollDelta,
+                        buttons = buttons,
+                        keyboardModifiers = modifiers,
+                        button = button,
+                    )
+                } else {
+                    if (overChrome) {
+                        val chromeEvent = if (!chromeHovered) PointerEventType.Enter else type
+                        chromeHovered = true
+                        overlayScene.sendPointerEvent(
+                            eventType = chromeEvent,
+                            position = position,
+                            scrollDelta = scrollDelta,
+                            buttons = buttons,
+                            keyboardModifiers = modifiers,
+                            button = button,
+                        )
+                    } else if (chromeHovered) {
+                        chromeHovered = false
+                        overlayScene.sendPointerEvent(
+                            eventType = PointerEventType.Exit,
+                            position = position,
+                            scrollDelta = scrollDelta,
+                            buttons = buttons,
+                            keyboardModifiers = modifiers,
+                            button = button,
+                        )
+                    }
+                    scene?.sendPointerEvent(
+                        eventType = if (overCaptionButton) PointerEventType.Exit else type,
+                        position = position,
+                        scrollDelta = scrollDelta,
+                        buttons = buttons,
+                        keyboardModifiers = modifiers,
+                        button = button,
+                    )
+                }
+            }
+        }
     }
 
     private fun pointerButtons() =
@@ -3167,6 +3748,91 @@ internal class NativeWindowHost(
         tertiaryPressed = false
         backPressed = false
         forwardPressed = false
+        pendingWaylandMove = false
+        ignoreNextPrimaryRelease = false
+        chromePointerCaptured = false
+        chromeHovered = false
+        chromeScene?.cancelPointerInput()
+        scene?.cancelPointerInput()
+    }
+
+    private fun refreshPointerPosition() {
+        memScoped {
+            val x = alloc<FloatVar>()
+            val y = alloc<FloatVar>()
+            SDL_GetMouseState(x.ptr, y.ptr)
+            pointerX = x.value.roundToInt()
+            pointerY = y.value.roundToInt()
+        }
+    }
+
+    private fun handleWaylandTitleBarButton(isDown: Boolean, x: Int, y: Int): Boolean {
+        if (!waylandDriver) return false
+        if (!isDown) {
+            if (pendingWaylandMove) {
+                pendingWaylandMove = false
+                return true
+            }
+            if (ignoreNextPrimaryRelease) {
+                ignoreNextPrimaryRelease = false
+                return true
+            }
+            return false
+        }
+        val window = sdlWindow ?: return false
+        val currentMetrics = metrics ?: return false
+        if (!isDrawingInsideTitleBar && !currentUndecorated) return false
+        val point = currentMetrics.contentPoint(x, y)
+        val inInternalBorder =
+            isInternalResizeBorderHit(
+                resizable = currentResizable,
+                placement = currentPlacement,
+                frameInsets = currentMetrics.frameInsets,
+                point = point,
+                pixelWidth = currentMetrics.pixelWidth,
+                pixelHeight = currentMetrics.pixelHeight,
+                density = currentMetrics.density,
+            )
+        if (inInternalBorder || captionButtonBounds.values.any { it.contains(point) }) return false
+        if (!draggableAreas.values.any { it.contains(point) }) return false
+        if (kplatform_window_supports_interactive_move(window) == 0) return false
+
+        val now = SDL_GetPerformanceCounter()
+        val freq = SDL_GetPerformanceFrequency().coerceAtLeast(1uL)
+        val elapsedMillis =
+            if (lastTitleBarClickCounter == 0uL || now < lastTitleBarClickCounter) {
+                Long.MAX_VALUE
+            } else {
+                ((now - lastTitleBarClickCounter) * 1_000uL / freq).toLong()
+            }
+        val isDoubleClick =
+            elapsedMillis <= 400L &&
+                abs(x - lastTitleBarClickX) <= 8 &&
+                abs(y - lastTitleBarClickY) <= 8
+        if (isDoubleClick && currentResizable) {
+            lastTitleBarClickCounter = 0uL
+            pendingWaylandMove = false
+            ignoreNextPrimaryRelease = true
+            toggleMaximized()
+            return true
+        }
+        pendingWaylandMove = true
+        pendingMoveStartX = x
+        pendingMoveStartY = y
+        lastTitleBarClickCounter = now
+        lastTitleBarClickX = x
+        lastTitleBarClickY = y
+        return true
+    }
+
+    private fun handleWaylandTitleBarMotion(x: Int, y: Int): Boolean {
+        if (!pendingWaylandMove) return false
+        if (abs(x - pendingMoveStartX) >= 4 || abs(y - pendingMoveStartY) >= 4) {
+            pendingWaylandMove = false
+            lastTitleBarClickCounter = 0uL
+            sdlWindow?.let(::kplatform_window_begin_move)
+        }
+        return true
     }
 
     private fun touch(event: SDL_Event) {
@@ -3323,15 +3989,12 @@ internal class NativeWindowHost(
             val nextMetrics = queryMetrics(window)
             val metricsChanged = nextMetrics != metrics
             if (metricsChanged) {
-                val densityChanged = nextMetrics.density != metrics?.density
-                metrics = nextMetrics
-                nativeScene.density = Density(nextMetrics.density)
-                nativeScene.size = IntSize(nextMetrics.pixelWidth, nextMetrics.pixelHeight)
-                clearPointerButtons()
-                updateWindowInfo(nextMetrics)
-                if (densityChanged) println("$currentTitle: ${nextMetrics.description()}")
+                applyMetricsUpdate(window, nativeScene, nextMetrics)
             }
-            if (advanceComposition && application.frameRecomposer.hasPendingWork()) {
+            val shouldAdvanceComposition =
+                (advanceComposition || (metricsChanged && !application.frameDispatchInProgress)) &&
+                    application.frameRecomposer.hasPendingWork()
+            if (shouldAdvanceComposition) {
                 application.performFrame()
                 if (
                     !isRenderable ||
@@ -3343,18 +4006,19 @@ internal class NativeWindowHost(
                 }
             }
             platformContext.updateTextInputRect(nextMetrics)
-            if (hasTransparentWindowBuffer && metricsChanged) {
-                kplatform_window_set_transparent(window, 1)
-            }
-            val hadPendingLayout = nativeScene.hasPendingMeasureOrLayout
+            val hadMainLayout = nativeScene.hasPendingMeasureOrLayout
+            val hadChromeLayout = chromeScene?.hasPendingMeasureOrLayout == true
+            val hadPendingLayout = hadMainLayout || hadChromeLayout
             val composeNeedsDraw =
                 forceDraw ||
                     scheduledForceDraw ||
                     metricsChanged ||
                     hadPendingLayout ||
-                    nativeScene.hasInvalidations()
+                    nativeScene.hasInvalidations() ||
+                    chromeScene?.hasInvalidations() == true
             if (composeNeedsDraw) {
-                if (hadPendingLayout) nativeScene.measureAndLayout()
+                if (hadMainLayout) nativeScene.measureAndLayout()
+                if (hadChromeLayout) chromeScene?.measureAndLayout()
                 val rendered = nativeLayer.nativeRender(force = true)
                 if (
                     !rendered &&
@@ -3384,7 +4048,9 @@ internal class NativeWindowHost(
             // presented.
             updateAccessibility(nextMetrics)
             accessibility.refreshAfterLayout()
-            if (nativeScene.hasInvalidations()) requestRender()
+            if (nativeScene.hasInvalidations() || chromeScene?.hasInvalidations() == true) {
+                requestRender()
+            }
         } finally {
             rendering.value = false
         }
@@ -3423,7 +4089,7 @@ internal class NativeWindowHost(
 
     private fun updateTitleBarInset(density: Float = metrics?.density ?: 1f) {
         refreshTitleBarMetrics(density)
-        platformContext.updateTitleBarInset(
+        updateTitleBarInsetPx(
             titleBarInsetHeightPx(
                 drawingInsideTitleBar = isDrawingInsideTitleBar,
                 placement = currentPlacement,
@@ -3458,8 +4124,79 @@ internal class NativeWindowHost(
                     platformTitleBarHeightPx = max(platformTitleBarHeightPx, titleBarHeight.value)
                 }
             }
+            nativeCaptionButtonsBoundsPx = queryNativeCaptionButtonsBounds(window)
         }
     }
+
+    private fun queryNativeCaptionButtonsBounds(window: CPointer<SDL_Window>): Rect? {
+        if (
+            !isDrawingInsideTitleBar ||
+                !usesNativeCaptionButtons(currentTitleBar) ||
+                currentPlacement == WindowPlacement.Fullscreen
+        ) {
+            return null
+        }
+        return memScoped {
+            val buttonsX = alloc<IntVar>()
+            val buttonsY = alloc<IntVar>()
+            val buttonsWidth = alloc<IntVar>()
+            val buttonsHeight = alloc<IntVar>()
+            val hasBounds =
+                kplatform_window_get_native_caption_buttons_bounds(
+                    window,
+                    buttonsX.ptr,
+                    buttonsY.ptr,
+                    buttonsWidth.ptr,
+                    buttonsHeight.ptr,
+                ) != 0
+            if (!hasBounds || buttonsWidth.value <= 0 || buttonsHeight.value <= 0) return@memScoped null
+            Rect(
+                left = buttonsX.value.toFloat(),
+                top = buttonsY.value.toFloat(),
+                right = (buttonsX.value + buttonsWidth.value).toFloat(),
+                bottom = (buttonsY.value + buttonsHeight.value).toFloat(),
+            )
+        }
+    }
+
+    @Composable
+    private fun WindowChromeOverlay() {
+        if (!isDrawingInsideTitleBar) return
+        val topOffsetDp = with(LocalDensity.current) { menuBarHeightPx.toDp() }
+        Box(Modifier.fillMaxSize().padding(top = topOffsetDp)) {
+            if (state.placement == WindowPlacement.Fullscreen) {
+                if (showsClientFullscreenTitleBarReveal(isDrawingInsideTitleBar, currentTitleBar)) {
+                    scope.FullscreenClientTitleBarReveal(
+                        state = state,
+                        resizable = currentResizable,
+                        titleBar = currentTitleBar,
+                        onCloseRequest = closeRequest,
+                    )
+                }
+            } else if (PlatformClientTitleBarOutsideFullscreen) {
+                scope.ClientTitleBar(
+                    state = state,
+                    resizable = currentResizable,
+                    titleBar = currentTitleBar,
+                    onCloseRequest = closeRequest,
+                )
+            }
+        }
+    }
+
+    private fun nativeCaptionButtonExclusions(): NativeCaptionButtonExclusions =
+        calculateNativeCaptionButtonExclusions(
+            boundsPx = nativeCaptionButtonsBoundsPx,
+            windowPixelWidth = metrics?.pixelWidth ?: 0,
+            density = metrics?.density ?: 1f,
+            fallbackAtStart = PlatformCaptionButtonsAtStart,
+        )
+
+    internal fun nativeCaptionButtonsLeadingExclusionDp(): Dp =
+        (nativeCaptionButtonExclusions().leadingPx / (metrics?.density ?: 1f)).dp
+
+    internal fun nativeCaptionButtonsTrailingExclusionDp(): Dp =
+        (nativeCaptionButtonExclusions().trailingPx / (metrics?.density ?: 1f)).dp
 
     private fun resolvedTitleBarHeightPx(density: Float = metrics?.density ?: 1f): Int =
         (if (currentTitleBar is TitleBar.Custom) customTitleBarHeightPx else 0).takeIf { it > 0 }
@@ -3490,16 +4227,53 @@ internal class NativeWindowHost(
         }
     }
 
+    private fun applyMetricsUpdate(
+        window: CPointer<SDL_Window>,
+        nativeScene: androidx.compose.ui.scene.ComposeScene,
+        nextMetrics: RenderMetrics,
+    ) {
+        val densityChanged = nextMetrics.density != metrics?.density
+        metrics = nextMetrics
+        val nextDensity = Density(nextMetrics.density)
+        val nextSize = IntSize(nextMetrics.pixelWidth, nextMetrics.pixelHeight)
+        nativeScene.density = nextDensity
+        nativeScene.size = nextSize
+        chromeScene?.density = nextDensity
+        chromeScene?.size = nextSize
+        clearPointerButtons()
+        updateWindowInfo(nextMetrics)
+        if (hasTransparentWindowBuffer) {
+            kplatform_window_set_transparent(window, 1)
+        }
+        if (densityChanged) println("$currentTitle: ${nextMetrics.description()}")
+    }
+
     private fun queryMetrics(window: CPointer<SDL_Window>): RenderMetrics = memScoped {
+        val logicalWidth = alloc<IntVar>()
+        val logicalHeight = alloc<IntVar>()
         val surfacePixelWidth = alloc<IntVar>()
         val surfacePixelHeight = alloc<IntVar>()
+        val hasLogicalSize = SDL_GetWindowSize(window, logicalWidth.ptr, logicalHeight.ptr)
         SDL_GetWindowSizeInPixels(window, surfacePixelWidth.ptr, surfacePixelHeight.ptr)
-        val density = SDL_GetWindowDisplayScale(window).takeIf { it > 0f } ?: 1f
+        val fallbackDensity = metrics?.density?.takeIf { it > 0f } ?: 1f
+        val density = SDL_GetWindowDisplayScale(window).takeIf { it > 0f } ?: fallbackDensity
         val frameInsets = activeClientFrameInsets()
         val frameInsetsPx = frameInsets.scaled(density)
+        val resolvedWindowWidth =
+            if (hasLogicalSize && logicalWidth.value > 0) {
+                frameInsets.contentWidth(logicalWidth.value)
+            } else {
+                windowWidth.coerceAtLeast(1)
+            }
+        val resolvedWindowHeight =
+            if (hasLogicalSize && logicalHeight.value > 0) {
+                frameInsets.contentHeight(logicalHeight.value)
+            } else {
+                windowHeight.coerceAtLeast(1)
+            }
         RenderMetrics(
-            windowWidth = windowWidth.coerceAtLeast(1),
-            windowHeight = windowHeight.coerceAtLeast(1),
+            windowWidth = resolvedWindowWidth,
+            windowHeight = resolvedWindowHeight,
             pixelWidth = frameInsetsPx.contentWidth(surfacePixelWidth.value),
             pixelHeight = frameInsetsPx.contentHeight(surfacePixelHeight.value),
             surfacePixelWidth = surfacePixelWidth.value.coerceAtLeast(1),
@@ -3595,21 +4369,172 @@ internal class NativeWindowHost(
         syncPlacementUiState(requestRender = false)
     }
 
+    private fun applyVisibilityChange(
+        window: CPointer<SDL_Window>,
+        visible: Boolean,
+        requestedMinimized: Boolean,
+    ) {
+        if (!visible) {
+            if (IsLinuxHost) kplatform_window_set_shadow(window, 0)
+            SDL_HideWindow(window)
+            currentVisible = false
+            windowShown = false
+            pendingWaylandPlacement = null
+            clearPointerButtons()
+            touchPoints.clear()
+            return
+        }
+        if (!requestedMinimized) {
+            if (currentMinimized) {
+                currentMinimized = false
+                state.isMinimized = false
+            }
+            if (SDL_GetWindowFlags(window) and SDL_WINDOW_MINIMIZED != 0uL) {
+                SDL_RestoreWindow(window)
+            }
+        }
+        prepareWindowForShow(window)
+        SDL_ShowWindow(window)
+        currentVisible = true
+        windowShown = true
+        if (
+            currentPlacement == WindowPlacement.Maximized &&
+                SDL_GetWindowFlags(window) and SDL_WINDOW_MAXIMIZED == 0uL
+        ) {
+            applyPlacement()
+        }
+        if (waylandDriver && currentIcon != null) {
+            applyWindowIcon(window, currentIcon)
+        }
+        configureHitTest()
+        updateTitleBarInset()
+        updateWindowShadow()
+        windowShadowRefreshPending =
+            IsLinuxHost && isDrawingInsideTitleBar && currentPlacement == WindowPlacement.Floating
+        if (!requestedMinimized) {
+            kplatform_window_activate(window)
+        }
+        scheduleExposedRender()
+    }
+
+    private fun prepareWindowForShow(window: CPointer<SDL_Window>) {
+        val floatingWidth =
+            if (state.size.width.isSpecified) state.size.width.value.roundToInt().coerceAtLeast(1)
+            else savedFloatingWidth.coerceAtLeast(1)
+        val floatingHeight =
+            if (state.size.height.isSpecified) state.size.height.value.roundToInt().coerceAtLeast(1)
+            else savedFloatingHeight.coerceAtLeast(1)
+        applyClientFrameInsets(window, activeClientFrameInsets())
+        if (
+            currentPlacement == WindowPlacement.Maximized ||
+                currentPlacement == WindowPlacement.Fullscreen
+        ) {
+            if (waylandDriver) {
+                SDL_SetWindowSize(
+                    window,
+                    floatingWidth + configuredClientFrameInsets.horizontal,
+                    floatingHeight + configuredClientFrameInsets.vertical,
+                )
+            }
+            applyPlacement()
+            return
+        }
+        if (!waylandDriver && currentPosition is WindowPosition.Absolute) {
+            val pos = currentPosition as WindowPosition.Absolute
+            SDL_SetWindowPosition(window, pos.x.value.roundToInt(), pos.y.value.roundToInt())
+        }
+        val insets = activeClientFrameInsets()
+        SDL_SetWindowSize(
+            window,
+            floatingWidth + insets.horizontal,
+            floatingHeight + insets.vertical,
+        )
+    }
+
+    private fun applyMinimizedChange(window: CPointer<SDL_Window>, requestedMinimized: Boolean) {
+        currentMinimized = requestedMinimized
+        if (requestedMinimized) {
+            SDL_MinimizeWindow(window)
+            clearPointerButtons()
+            touchPoints.clear()
+            return
+        }
+        if (waylandDriver) {
+            // Wayland SDL_RestoreWindow calls xdg_toplevel_unset_maximized and cannot unminimize;
+            // xdg_activation_v1 unminimizes while preserving maximized state and floating position.
+            kplatform_window_activate(window)
+        } else {
+            SDL_RestoreWindow(window)
+            if (currentPlacement == WindowPlacement.Maximized) {
+                kplatform_window_set_maximized(window, 1)
+            }
+            kplatform_window_activate(window)
+        }
+        scheduleExposedRender()
+    }
+
+    private fun requestPlacementTransition(nextPlacement: WindowPlacement) {
+        val window = sdlWindow ?: return
+        val useAsyncWaylandMaximize =
+            waylandDriver &&
+                currentVisible &&
+                windowShown &&
+                currentPlacement != WindowPlacement.Fullscreen &&
+                nextPlacement != WindowPlacement.Fullscreen &&
+                nextPlacement != currentPlacement
+        if (useAsyncWaylandMaximize) {
+            // Wait for Wayland's configure event before flipping corners, caption icons, and KWin
+            // shadow so they commit atomically with the resized frame buffer.
+            pendingWaylandPlacement = nextPlacement
+            maximizeRequestPending = nextPlacement == WindowPlacement.Maximized
+            val accepted =
+                kplatform_window_set_maximized(
+                    window,
+                    if (nextPlacement == WindowPlacement.Maximized) 1 else 0,
+                ) != 0
+            if (!accepted) {
+                pendingWaylandPlacement = null
+                maximizeRequestPending = false
+                state.placement = currentPlacement
+                consumedPlacementRequest = currentPlacement
+            }
+            return
+        }
+        pendingWaylandPlacement = null
+        updateCurrentPlacement(nextPlacement)
+        state.placement = nextPlacement
+        consumedPlacementRequest = nextPlacement
+        applyPlacement()
+        scheduleExposedRender()
+    }
+
     private fun applyExternalPlacement(placement: WindowPlacement, requestRender: Boolean = true) {
+        pendingWaylandPlacement = null
         if (placement == WindowPlacement.Fullscreen) {
             updateCurrentPlacement(WindowPlacement.Fullscreen)
         } else {
             currentPlacement = placement
         }
         state.placement = placement
+        consumedPlacementRequest = placement
         syncPlacementUiState(requestRender = requestRender)
     }
 
     private fun syncPlacementUiState(requestRender: Boolean = true) {
+        sdlWindow?.let { window ->
+            applyClientFrameInsets(window, activeClientFrameInsets())
+            if (
+                IsMacOsHost &&
+                    isDrawingInsideTitleBar &&
+                    currentPlacement != WindowPlacement.Fullscreen
+            ) {
+                kplatform_window_allow_drawing_inside_title_bar(window, 1)
+            }
+        }
         applyResizable()
         updateTitleBarInset()
         updateWindowShadow()
-        if (requestRender) requestRender()
+        if (requestRender) scheduleExposedRender()
     }
 
     private fun syncWindowSizeFromSdl(window: CPointer<SDL_Window>) = memScoped {
@@ -3632,6 +4557,8 @@ internal class NativeWindowHost(
         windowWidth = contentWidth
         windowHeight = contentHeight
         if (currentPlacement.persistsFloatingGeometry()) {
+            savedFloatingWidth = windowWidth
+            savedFloatingHeight = windowHeight
             state.size = DpSize(windowWidth.dp, windowHeight.dp)
         }
     }
@@ -3645,7 +4572,15 @@ internal class NativeWindowHost(
 
     private fun applyResizable() {
         val window = sdlWindow ?: return
-        SDL_SetWindowResizable(window, nativeResizeStyleEnabled(currentResizable, currentPlacement))
+        val targetResizable = nativeResizeStyleEnabled(currentResizable, currentPlacement)
+        val wasResizable = SDL_GetWindowFlags(window) and SDL_WINDOW_RESIZABLE != 0uL
+        SDL_SetWindowResizable(window, targetResizable)
+        if (IsMacOsHost && wasResizable != targetResizable && isDrawingInsideTitleBar) {
+            // SDL's Cocoa_SetWindowResizable replaces the NSWindow styleMask without preserving
+            // NSWindowStyleMaskFullSizeContentView; re-apply the extended title bar immediately.
+            kplatform_window_allow_drawing_inside_title_bar(window, 1)
+            updateTitleBarInset()
+        }
     }
 
     private fun configureHitTest() {
@@ -3664,6 +4599,7 @@ internal class NativeWindowHost(
         val window = sdlWindow ?: return
         val wasDrawingInsideTitleBar = isDrawingInsideTitleBar
         val enable = currentTitleBar !is TitleBar.Native && !currentUndecorated
+        val showNativeCaptionButtons = enable && usesNativeCaptionButtons(currentTitleBar)
         val requestedInsets =
             if (IsLinuxHost && enable && clientFrameInsetsSupported) {
                 ClientFrameInsets(
@@ -3675,9 +4611,16 @@ internal class NativeWindowHost(
             } else {
                 ClientFrameInsets.Zero
             }
+        kplatform_window_set_native_caption_buttons_visible(
+            window,
+            if (showNativeCaptionButtons) 1 else 0,
+        )
         isDrawingInsideTitleBar =
             kplatform_window_allow_drawing_inside_title_bar(window, if (enable) 1 else 0) != 0 &&
                 enable
+        if (wasDrawingInsideTitleBar && !isDrawingInsideTitleBar) {
+            clearPointerButtons()
+        }
         configuredClientFrameInsets =
             requestedInsets.takeIf { isDrawingInsideTitleBar } ?: ClientFrameInsets.Zero
         // SDL's X11 border-mode change clears _GTK_FRAME_EXTENTS, so publish the insets only after
@@ -3713,20 +4656,28 @@ internal class NativeWindowHost(
     }
 
     private fun updateWindowShadow() {
+        if (!IsLinuxHost) return
         val window = sdlWindow ?: return
-        val enabled =
-            IsLinuxHost && isDrawingInsideTitleBar && currentPlacement == WindowPlacement.Floating
+        val enabled = isDrawingInsideTitleBar && currentPlacement == WindowPlacement.Floating
         kplatform_window_set_shadow(window, if (enabled) 1 else 0)
     }
 
     private fun applyTitleBarMode() {
         val window = sdlWindow ?: return
-        // Caption styling only applies while drawing inside the title bar. The Linux title bar is
-        // rendered by Compose (`ClientTitleBar`), so only Windows needs a native hook to
-        // restyle the system caption glyphs.
-        if (!isDrawingInsideTitleBar) return
         if (IsLinuxHost) return
-        val foreground = currentTitleBar.foreground.takeIf { it.isSpecified } ?: return
+        if (!isDrawingInsideTitleBar) {
+            if (IsMacOsHost) {
+                kplatform_window_set_title_bar_color(window, -1, -1, -1, -1, -1, -1)
+            }
+            return
+        }
+        val foreground = currentTitleBar.foreground
+        if (!foreground.isSpecified) {
+            if (IsMacOsHost) {
+                kplatform_window_set_title_bar_color(window, -1, -1, -1, -1, -1, -1)
+            }
+            return
+        }
         kplatform_window_set_title_bar_color(
             window,
             -1,
@@ -3745,15 +4696,21 @@ internal class NativeWindowHost(
         closed = true
         val nativeLayer = skiaLayer
         if (nativeLayer?.nativeRenderApi == org.jetbrains.skiko.GraphicsApi.OPENGL) {
-            nativeLayer.withNativeOpenGlContext { scene?.close() }
+            nativeLayer.withNativeOpenGlContext {
+                chromeScene?.close()
+                scene?.close()
+            }
         } else {
+            chromeScene?.close()
             scene?.close()
         }
+        chromeScene = null
         scene = null
+        captionButtonBounds.clear()
         accessibility.close()
         sdlWindow?.let {
             SDL_SetWindowHitTest(it, null, null)
-            kplatform_window_set_shadow(it, 0)
+            if (IsLinuxHost) kplatform_window_set_shadow(it, 0)
             kplatform_window_allow_drawing_inside_title_bar(it, 0)
         }
         platformContext.nativeDragAndDropManager.close()

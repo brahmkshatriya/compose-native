@@ -402,8 +402,9 @@ fun NativeView(
                     ) {
                         return@onSizeChanged
                     }
+                    val nextFrame = NativeViewFrame(size)
+                    nativeFrame = nextFrame
                     current?.close()
-                    nativeFrame = NativeViewFrame(size)
                     renderRequest += 1L
                 }
     ) {

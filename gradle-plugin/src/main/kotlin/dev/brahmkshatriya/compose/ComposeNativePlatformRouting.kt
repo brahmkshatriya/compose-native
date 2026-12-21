@@ -110,6 +110,7 @@ internal fun org.gradle.api.artifacts.Configuration.configureOfficialForkSupport
             nonDesktopForkSupportCoordinateOrNull(
                 group = details.requested.group,
                 module = details.requested.name,
+                requestedVersion = details.requested.version,
                 useNativeRedirects = useNativeRedirects,
                 useWebRedirects = useWebRedirects,
                 useJvmRedirects = useJvmRedirects,
@@ -127,6 +128,7 @@ internal fun org.gradle.api.artifacts.Configuration.configureOfficialForkSupport
                 nonDesktopForkSupportCoordinateOrNull(
                     group = selector.group,
                     module = selector.module,
+                    requestedVersion = selector.version,
                     useNativeRedirects = useNativeRedirects,
                     useWebRedirects = useWebRedirects,
                     useJvmRedirects = useJvmRedirects,
@@ -140,6 +142,7 @@ internal fun org.gradle.api.artifacts.Configuration.configureOfficialForkSupport
 internal fun nonDesktopForkSupportCoordinateOrNull(
     group: String,
     module: String,
+    requestedVersion: String? = null,
     useNativeRedirects: Boolean,
     useWebRedirects: Boolean = false,
     useJvmRedirects: Boolean = false,
@@ -147,19 +150,19 @@ internal fun nonDesktopForkSupportCoordinateOrNull(
 ): String? {
     if (isCrossPlatformForkModule(group, module)) return null
     if (useNativeRedirects) {
-        nativeRedirectImplementationCoordinateOrNull(group, module)?.let {
+        nativeRedirectImplementationCoordinateOrNull(group, module, requestedVersion)?.let {
             return it
         }
         return officialMetadataCoordinateOrNull(group, module)
     }
     if (useWebRedirects) {
-        webRedirectImplementationCoordinateOrNull(group, module)?.let {
+        webRedirectImplementationCoordinateOrNull(group, module, requestedVersion)?.let {
             return it
         }
         return officialMetadataCoordinateOrNull(group, module)
     }
     if (useJvmRedirects || useMetadataRedirects) {
-        nativeRedirectImplementationCoordinateOrNull(group, module)?.let {
+        nativeRedirectImplementationCoordinateOrNull(group, module, requestedVersion)?.let {
             return it
         }
         return officialMetadataCoordinateOrNull(group, module)

@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.platform.ExperimentalComposeUiHostApi
 
 /**
  * A [Modifier.Node] that draws into the space of the layout.
@@ -47,13 +48,14 @@ interface DrawInvalidationOutsetModifierNode {
     val drawInvalidationOutsets: LayerOutsets
 }
 
-internal class DrawNodeOwnerScope(internal val drawNode: DrawModifierNode) : OwnerScope {
-    override val isValidOwnerScope: Boolean
+@OptIn(ExperimentalComposeUiHostApi::class)
+internal class DrawNodeOwnerScope(internal val drawNode: DrawModifierNode) : ObservationTarget {
+    override val isObservationValid: Boolean
         get() = drawNode.node.isAttached
 
     companion object {
         internal val OnDrawReadsChanged: (DrawNodeOwnerScope) -> Unit = { scope ->
-            if (scope.isValidOwnerScope) scope.drawNode.invalidateDraw()
+            if (scope.isObservationValid) scope.drawNode.invalidateDraw()
         }
     }
 }
