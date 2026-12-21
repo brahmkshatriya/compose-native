@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("FacadeClassJvmName") // Cannot be updated, the Kt name has been released
+
 package androidx.collection
 
 import androidx.annotation.IntRange
@@ -163,8 +165,8 @@ public constructor(@IntRange(from = 1, to = MAX_SIZE) private var maxSize: Int) 
      */
     public open fun trimToSize(maxSize: Int) {
         while (true) {
-            var key: K
-            var value: V
+            val key: K
+            val value: V
 
             lock.synchronized {
                 checkPrecondition(!(size < 0 || (map.isEmpty && size != 0))) {
@@ -341,7 +343,7 @@ public inline fun <K : Any, V : Any> lruCache(
     crossinline create: (key: K) -> V? = { null as V? },
     crossinline onEntryRemoved: (evicted: Boolean, key: K, oldValue: V, newValue: V?) -> Unit =
         { _, _, _, _ ->
-        }
+        },
 ): LruCache<K, V> {
     return object : LruCache<K, V>(maxSize) {
         override fun sizeOf(key: K, value: V) = sizeOf(key, value)

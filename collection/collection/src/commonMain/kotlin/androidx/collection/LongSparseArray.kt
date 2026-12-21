@@ -14,13 +14,14 @@
  * limitations under the License.
  */
 
+@file:Suppress("FacadeClassJvmName") // Cannot be updated, the Kt name has been released
+
 package androidx.collection
 
 import androidx.collection.internal.binarySearch
 import androidx.collection.internal.idealLongArraySize
 import androidx.collection.internal.requirePrecondition
 import kotlin.DeprecationLevel.HIDDEN
-import kotlin.jvm.JvmOverloads
 
 private val DELETED = Any()
 
@@ -52,8 +53,7 @@ private val DELETED = Any()
  *   initial capacity of 0, the sparse array will be initialized with a light-weight representation
  *   not requiring any additional array allocations.
  */
-public expect open class LongSparseArray<E>
-@JvmOverloads public constructor(initialCapacity: Int = 10) {
+public expect open class LongSparseArray<E> public constructor(initialCapacity: Int = 10) {
     internal var garbage: Boolean
     internal var keys: LongArray
     internal var values: Array<Any?>
@@ -217,12 +217,14 @@ public expect open class LongSparseArray<E>
 
 @Suppress("NOTHING_TO_INLINE")
 internal inline fun <E> LongSparseArray<E>.commonGet(key: Long): E? {
-    @Suppress("UNCHECKED_CAST") return commonGetInternal(key, null) as E?
+    @Suppress("UNCHECKED_CAST")
+    return commonGetInternal(key, null) as E?
 }
 
 @Suppress("NOTHING_TO_INLINE")
 internal inline fun <E> LongSparseArray<E>.commonGet(key: Long, defaultValue: E): E {
-    @Suppress("UNCHECKED_CAST") return commonGetInternal(key, defaultValue) as E
+    @Suppress("UNCHECKED_CAST")
+    return commonGetInternal(key, defaultValue) as E
 }
 
 // TODO(b/375562182) revert the type change done in aosp/375562182 after collection targets K2
@@ -283,7 +285,7 @@ internal inline fun <E> LongSparseArray<E>.commonReplace(key: Long, value: E): E
 internal inline fun <E> LongSparseArray<E>.commonReplace(
     key: Long,
     oldValue: E,
-    newValue: E
+    newValue: E,
 ): Boolean {
     val index = indexOfKey(key)
     if (index >= 0) {
@@ -346,7 +348,7 @@ internal inline fun <E> LongSparseArray<E>.commonPut(key: Long, value: E) {
                 values,
                 destinationOffset = index + 1,
                 startIndex = index,
-                endIndex = size
+                endIndex = size,
             )
         }
         keys[index] = key
@@ -403,7 +405,8 @@ internal inline fun <E> LongSparseArray<E>.commonValueAt(index: Int): E {
         commonGc()
     }
 
-    @Suppress("UNCHECKED_CAST") return values[index] as E
+    @Suppress("UNCHECKED_CAST")
+    return values[index] as E
 }
 
 @Suppress("NOTHING_TO_INLINE")
@@ -506,7 +509,7 @@ internal inline fun <E> LongSparseArray<E>.commonToString(): String {
 }
 
 /** Returns the number of key/value pairs in the collection. */
-@Suppress("NOTHING_TO_INLINE")
+@Suppress("EXTENSION_SHADOWED_BY_MEMBER")
 public inline val <T> LongSparseArray<T>.size: Int
     get() = size()
 
