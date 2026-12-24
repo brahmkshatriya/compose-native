@@ -21,6 +21,8 @@ abstract class ComposeNativeApplicationExtension @Inject constructor(objects: Ob
     val startupWmClass: Property<String> = objects.property(String::class.java)
     val stripLinuxExecutable: Property<Boolean> = objects.property(Boolean::class.java)
     val bundleSdl: Property<Boolean> = objects.property(Boolean::class.java)
+    val appImageCompression: Property<String> = objects.property(String::class.java)
+    val appImageMksquashfsOptions: ListProperty<String> = objects.listProperty(String::class.java)
     val iconFile: RegularFileProperty = objects.fileProperty()
     val distributionDirectory: DirectoryProperty = objects.directoryProperty()
 
@@ -75,6 +77,8 @@ internal fun Project.createComposeNativeApplicationExtension() {
             startupWmClass.convention(applicationName)
             stripLinuxExecutable.convention(true)
             bundleSdl.convention(true)
+            appImageCompression.convention("zstd")
+            appImageMksquashfsOptions.convention(listOf("-b", "1M", "-Xcompression-level", "19"))
             distributionDirectory.convention(layout.buildDirectory.dir("distributions"))
             windowsSdlVersion.convention(DEFAULT_WINDOWS_SDL_VERSION)
             windowsSdlSha256.convention(DEFAULT_WINDOWS_SDL_SHA256)

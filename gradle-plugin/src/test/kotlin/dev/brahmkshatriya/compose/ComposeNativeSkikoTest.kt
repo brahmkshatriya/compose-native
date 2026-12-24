@@ -29,8 +29,8 @@ class ComposeNativeSkikoTest {
                     "skiko-ganesh-gpu-provider-macosarm64",
                 )) {
                 assertEquals(
-                    "$FORK_SKIKO_GROUP:$module:0.158.0",
-                    nativeSkikoCoordinateFor(group, module, "0.158.0"),
+                    "$FORK_SKIKO_GROUP:$module:0.158.1-alpha01",
+                    nativeSkikoCoordinateFor(group, module, "0.158.1-alpha01"),
                 )
             }
             for (module in
@@ -42,10 +42,10 @@ class ComposeNativeSkikoTest {
                     "skiko-gpu-iosarm64",
                     "skiko-ganesh-gpu-provider-iosarm64",
                 )) {
-                assertNull(nativeSkikoCoordinateFor(group, module, "0.158.0"))
+                assertNull(nativeSkikoCoordinateFor(group, module, "0.158.1-alpha01"))
             }
         }
-        assertNull(nativeSkikoCoordinateFor("example", "skiko", "0.158.0"))
+        assertNull(nativeSkikoCoordinateFor("example", "skiko", "0.158.1-alpha01"))
     }
 
     @Test
@@ -53,7 +53,7 @@ class ComposeNativeSkikoTest {
         val project = ProjectBuilder.builder().build()
         val desktopNative = project.configurations.create("desktopNativeMainImplementation")
 
-        assertEquals("0.158.0", project.nativeSkikoPublicationVersion())
+        assertEquals("0.158.1-alpha01", project.nativeSkikoPublicationVersion())
 
         desktopNative.dependencies.add(
             project.dependencies.create("dev.brahmkshatriya.skiko:skiko:0.151.6")
@@ -95,8 +95,8 @@ class ComposeNativeSkikoTest {
         val metadata =
             """{"dependencies":[{"group":"dev.brahmkshatriya.skiko","module":"skiko","version":{"strictly":"0.153.1"}}]}"""
         assertEquals(
-            metadata.replace("0.153.1", "0.158.0"),
-            rewriteNativeSkikoPublicationMetadata(metadata, "0.158.0"),
+            metadata.replace("0.153.1", "0.158.1-alpha01"),
+            rewriteNativeSkikoPublicationMetadata(metadata, "0.158.1-alpha01"),
         )
     }
 

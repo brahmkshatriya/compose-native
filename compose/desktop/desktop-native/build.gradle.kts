@@ -20,7 +20,14 @@ plugins {
 val glInteropObject = layout.buildDirectory.file("native-support/gl_interop.o")
 val clipperEngineObject = layout.buildDirectory.file("native-support/clipper.engine.o")
 val nativeDesktopSupportObject = layout.buildDirectory.file("native-support/native_desktop_support.o")
-val atspiSupportObject = layout.buildDirectory.file("native-support/atspi_support.o")
+val atspiSourceNames = listOf(
+    "atspi_model",
+    "atspi_core_interfaces",
+    "atspi_text_table_interfaces",
+    "atspi_bus",
+    "atspi_c_api",
+)
+val atspiSupportObjects = atspiSourceNames.map { layout.buildDirectory.file("native-support/$it.o") }
 val traySupportObject = layout.buildDirectory.file("native-support/tray_support.o")
 val dragSupportObject = layout.buildDirectory.file("native-support/drag_support.o")
 val nativeSupportArchive = layout.buildDirectory.file("native-support/libcompose_sdl3.a")
@@ -29,7 +36,9 @@ val linuxArm64GlInteropObject = linuxArm64SupportDirectory.map { it.file("gl_int
 val linuxArm64ClipperEngineObject = linuxArm64SupportDirectory.map { it.file("clipper.engine.o") }
 val linuxArm64NativeDesktopSupportObject =
     linuxArm64SupportDirectory.map { it.file("native_desktop_support.o") }
-val linuxArm64AtspiSupportObject = linuxArm64SupportDirectory.map { it.file("atspi_support.o") }
+val linuxArm64AtspiSupportObjects = atspiSourceNames.map { name ->
+    linuxArm64SupportDirectory.map { it.file("$name.o") }
+}
 val linuxArm64TraySupportObject = linuxArm64SupportDirectory.map { it.file("tray_support.o") }
 val linuxArm64DragSupportObject = linuxArm64SupportDirectory.map { it.file("drag_support.o") }
 val linuxArm64NativeSupportArchive =
@@ -434,26 +443,32 @@ val compileTraySupport by tasks.registering(Exec::class) {
     )
 }
 
-val compileAtspiSupport by tasks.registering(Exec::class) {
-    inputs.files(
-        "src/nativeInterop/cinterop/atspi_support.cpp",
-        "src/nativeInterop/cinterop/include/linux_atspi.h",
-    )
-    outputs.file(atspiSupportObject)
-    doFirst { atspiSupportObject.get().asFile.parentFile.mkdirs() }
-    commandLine(
-        "c++", "-std=c++17", "-O3", "-fPIC", "-w",
-        "-Isrc/nativeInterop/cinterop/include",
-        "-I/usr/include/dbus-1.0",
-        "-I/usr/lib/dbus-1.0/include",
-        "-c", "src/nativeInterop/cinterop/atspi_support.cpp",
-        "-o", atspiSupportObject.get().asFile.absolutePath,
-    )
+val compileAtspiSupportTasks = atspiSourceNames.mapIndexed { idx, name ->
+    val obj = atspiSupportObjects[idx]
+    val src = "src/nativeInterop/cinterop/atspi/$name.cpp"
+    tasks.register<Exec>("compileAtspiSupport_${name}") {
+        inputs.files(
+            src,
+            "src/nativeInterop/cinterop/atspi/atspi_internal.h",
+            "src/nativeInterop/cinterop/include/linux_atspi.h",
+        )
+        outputs.file(obj)
+        doFirst { obj.get().asFile.parentFile.mkdirs() }
+        commandLine(
+            "c++", "-std=c++17", "-O3", "-fPIC", "-w",
+            "-Isrc/nativeInterop/cinterop/include",
+            "-Isrc/nativeInterop/cinterop/atspi",
+            "-I/usr/include/dbus-1.0",
+            "-I/usr/lib/dbus-1.0/include",
+            "-c", src,
+            "-o", obj.get().asFile.absolutePath,
+        )
+    }
 }
 
 val archiveNativeSupport by tasks.registering(Exec::class) {
-    dependsOn(compileGlInterop, compileClipperEngine, compileNativeDesktopSupport, compileAtspiSupport, compileTraySupport, compileDragSupport)
-    inputs.files(glInteropObject, clipperEngineObject, nativeDesktopSupportObject, atspiSupportObject, traySupportObject, dragSupportObject)
+    dependsOn(compileGlInterop, compileClipperEngine, compileNativeDesktopSupport, compileAtspiSupportTasks, compileTraySupport, compileDragSupport)
+    inputs.files(glInteropObject, clipperEngineObject, nativeDesktopSupportObject, atspiSupportObjects, traySupportObject, dragSupportObject)
     outputs.file(nativeSupportArchive)
     doFirst {
         val archive = nativeSupportArchive.get().asFile
@@ -461,14 +476,16 @@ val archiveNativeSupport by tasks.registering(Exec::class) {
         archive.delete()
     }
     commandLine(
-        "ar", "rcs",
-        nativeSupportArchive.get().asFile.absolutePath,
-        glInteropObject.get().asFile.absolutePath,
-        clipperEngineObject.get().asFile.absolutePath,
-        nativeDesktopSupportObject.get().asFile.absolutePath,
-        atspiSupportObject.get().asFile.absolutePath,
-        traySupportObject.get().asFile.absolutePath,
-        dragSupportObject.get().asFile.absolutePath,
+        listOf(
+            "ar", "rcs",
+            nativeSupportArchive.get().asFile.absolutePath,
+            glInteropObject.get().asFile.absolutePath,
+            clipperEngineObject.get().asFile.absolutePath,
+            nativeDesktopSupportObject.get().asFile.absolutePath,
+        ) + atspiSupportObjects.map { it.get().asFile.absolutePath } + listOf(
+            traySupportObject.get().asFile.absolutePath,
+            dragSupportObject.get().asFile.absolutePath,
+        )
     )
 }
 
@@ -576,25 +593,31 @@ val compileTraySupportLinuxArm64 by tasks.registering(Exec::class) {
     }
 }
 
-val compileAtspiSupportLinuxArm64 by tasks.registering(Exec::class) {
-    inputs.files(
-        "src/nativeInterop/cinterop/atspi_support.cpp",
-        "src/nativeInterop/cinterop/include/linux_atspi.h",
-    )
-    inputs.property("compiler", linuxArm64Cxx)
-    outputs.file(linuxArm64AtspiSupportObject)
-    doFirst {
-        val output = linuxArm64AtspiSupportObject.get().asFile
-        output.parentFile.mkdirs()
-        commandLine(
-            linuxArm64Cxx.get(), "-std=c++17", "-O3", "-fPIC", "-w",
-            "-Isrc/nativeInterop/cinterop/include",
-            "-I/usr/include/dbus-1.0",
-            "-I/usr/lib/dbus-1.0/include",
-            *linuxArm64SystemIncludes.toTypedArray(),
-            "-c", "src/nativeInterop/cinterop/atspi_support.cpp",
-            "-o", output.absolutePath,
+val compileAtspiSupportLinuxArm64Tasks = atspiSourceNames.mapIndexed { idx, name ->
+    val obj = linuxArm64AtspiSupportObjects[idx]
+    val src = "src/nativeInterop/cinterop/atspi/$name.cpp"
+    tasks.register<Exec>("compileAtspiSupportLinuxArm64_${name}") {
+        inputs.files(
+            src,
+            "src/nativeInterop/cinterop/atspi/atspi_internal.h",
+            "src/nativeInterop/cinterop/include/linux_atspi.h",
         )
+        inputs.property("compiler", linuxArm64Cxx)
+        outputs.file(obj)
+        doFirst {
+            val output = obj.get().asFile
+            output.parentFile.mkdirs()
+            commandLine(
+                linuxArm64Cxx.get(), "-std=c++17", "-O3", "-fPIC", "-w",
+                "-Isrc/nativeInterop/cinterop/include",
+                "-Isrc/nativeInterop/cinterop/atspi",
+                "-I/usr/include/dbus-1.0",
+                "-I/usr/lib/dbus-1.0/include",
+                *linuxArm64SystemIncludes.toTypedArray(),
+                "-c", src,
+                "-o", output.absolutePath,
+            )
+        }
     }
 }
 
@@ -603,7 +626,7 @@ val archiveLinuxArm64NativeSupport by tasks.registering(Exec::class) {
         compileGlInteropLinuxArm64,
         compileClipperEngineLinuxArm64,
         compileNativeDesktopSupportLinuxArm64,
-        compileAtspiSupportLinuxArm64,
+        compileAtspiSupportLinuxArm64Tasks,
         compileTraySupportLinuxArm64,
         compileDragSupportLinuxArm64,
     )
@@ -611,7 +634,7 @@ val archiveLinuxArm64NativeSupport by tasks.registering(Exec::class) {
         linuxArm64GlInteropObject,
         linuxArm64ClipperEngineObject,
         linuxArm64NativeDesktopSupportObject,
-        linuxArm64AtspiSupportObject,
+        linuxArm64AtspiSupportObjects,
         linuxArm64TraySupportObject,
         linuxArm64DragSupportObject,
     )
@@ -622,14 +645,16 @@ val archiveLinuxArm64NativeSupport by tasks.registering(Exec::class) {
         archive.parentFile.mkdirs()
         archive.delete()
         commandLine(
-            linuxArm64Ar.get(), "rcs",
-            archive.absolutePath,
-            linuxArm64GlInteropObject.get().asFile.absolutePath,
-            linuxArm64ClipperEngineObject.get().asFile.absolutePath,
-            linuxArm64NativeDesktopSupportObject.get().asFile.absolutePath,
-            linuxArm64AtspiSupportObject.get().asFile.absolutePath,
-            linuxArm64TraySupportObject.get().asFile.absolutePath,
-            linuxArm64DragSupportObject.get().asFile.absolutePath,
+            listOf(
+                linuxArm64Ar.get(), "rcs",
+                archive.absolutePath,
+                linuxArm64GlInteropObject.get().asFile.absolutePath,
+                linuxArm64ClipperEngineObject.get().asFile.absolutePath,
+                linuxArm64NativeDesktopSupportObject.get().asFile.absolutePath,
+            ) + linuxArm64AtspiSupportObjects.map { it.get().asFile.absolutePath } + listOf(
+                linuxArm64TraySupportObject.get().asFile.absolutePath,
+                linuxArm64DragSupportObject.get().asFile.absolutePath,
+            )
         )
     }
 }

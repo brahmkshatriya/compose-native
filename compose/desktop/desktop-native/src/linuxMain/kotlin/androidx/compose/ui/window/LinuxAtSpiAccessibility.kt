@@ -9,7 +9,6 @@ package androidx.compose.ui.window
 
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.SemanticsActions
@@ -22,6 +21,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
@@ -142,6 +144,7 @@ internal class LinuxAtSpiAccessibility(
     private var windowState = AtSpiWindowState()
     private var refreshAfterLayout = false
     private var rebuildPending = false
+    private var lastRebuildMark: TimeMark? = null
 
     override fun open(title: String) {
         if (nativeWindow != null) return
@@ -213,6 +216,7 @@ internal class LinuxAtSpiAccessibility(
         owners.clear()
         refreshAfterLayout = false
         rebuildPending = false
+        lastRebuildMark = null
         if (handle != null) kld_atspi_window_destroy(handle)
         stableReference?.dispose()
         stableReference = null
@@ -220,6 +224,16 @@ internal class LinuxAtSpiAccessibility(
 
     override fun refreshAfterLayout() {
         if (!refreshAfterLayout && !rebuildPending) return
+        if (kld_atspi_is_connected() == 0) {
+            rebuildPending = true
+            refreshAfterLayout = false
+            return
+        }
+        val last = lastRebuildMark
+        if (last != null && last.elapsedNow() < 100.milliseconds) {
+            rebuildPending = true
+            return
+        }
         refreshAfterLayout = false
         rebuild()
     }
@@ -235,6 +249,7 @@ internal class LinuxAtSpiAccessibility(
             return
         }
         rebuildPending = false
+        lastRebuildMark = TimeSource.Monotonic.markNow()
         val state = windowState
         kld_atspi_window_begin_update(
             handle,

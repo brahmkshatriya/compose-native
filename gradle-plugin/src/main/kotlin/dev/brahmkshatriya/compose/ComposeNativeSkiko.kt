@@ -153,7 +153,7 @@ internal fun String.isDesktopNativePublicationMetadataTask(): Boolean =
 
 private const val SKIKO_MODULE = "skiko"
 
-private const val DEFAULT_NATIVE_SKIKO_VERSION = "0.158.0"
+private const val DEFAULT_NATIVE_SKIKO_VERSION = "0.158.1-alpha01"
 
 private val NATIVE_SKIKO_BASE_MODULES = setOf("skiko", "skiko-ganesh", "skiko-platform")
 private val NATIVE_SKIKO_MACOS_ONLY_BASE_MODULES = setOf("skiko-gpu", "skiko-ganesh-gpu-provider")

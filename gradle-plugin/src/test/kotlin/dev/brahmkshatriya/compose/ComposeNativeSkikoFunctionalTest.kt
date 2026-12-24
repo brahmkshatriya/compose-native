@@ -140,7 +140,7 @@ class ComposeNativeSkikoFunctionalTest {
         // These dependency-only fixtures exercise Gradle's actual variant and version resolver.
         // They do not stand in for compiled Skiko artifacts or enter any production repository.
         publishModule(repository, OFFICIAL_SKIKO_GROUP, "skiko", "0.158.0", upstreamVariants)
-        for (version in listOf("0.153.1", "0.158.0")) {
+        for (version in listOf("0.153.1", "0.158.1-alpha01")) {
             publishModule(repository, FORK_SKIKO_GROUP, "skiko", version, nativeVariants) { target
                 ->
                 """{"group":"$FORK_SKIKO_GROUP","module":"skiko-${target.lowercase()}","version":{"requires":"$version"}}"""
@@ -215,7 +215,7 @@ class ComposeNativeSkikoFunctionalTest {
                 .withPluginClasspath()
                 .withArguments("verifySkiko", "--no-configuration-cache", "--max-workers=2")
                 .build()
-        val expectedVersion = explicitVersion ?: "0.158.0"
+        val expectedVersion = explicitVersion ?: "0.158.1-alpha01"
         for (target in DESKTOP_NATIVE_TARGETS) {
             val expectedModules =
                 listOf(

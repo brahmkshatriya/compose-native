@@ -286,7 +286,7 @@ notarization.
 | Compose Native Gradle plugin / fork artifacts | Maven Central badge above |
 | JetBrains Compose plugin | `1.14.0-alpha01` |
 | Kotlin / Compose compiler | `2.3.20` |
-| Native Skiko | `0.158.0` |
+| Native Skiko | `0.158.1-alpha01` |
 | Official Skiko (JVM, iOS, JS, Wasm) | `0.158.0` |
 
 ## Limitations

@@ -220,6 +220,8 @@ constructor(private val execOperations: ExecOperations) : DefaultTask() {
     abstract val appDir: DirectoryProperty
 
     @get:Input abstract val architecture: Property<String>
+    @get:Input abstract val compression: Property<String>
+    @get:Input abstract val mksquashfsOptions: ListProperty<String>
     @get:OutputFile abstract val outputFile: RegularFileProperty
 
     @TaskAction
@@ -233,9 +235,23 @@ constructor(private val execOperations: ExecOperations) : DefaultTask() {
         val output = outputFile.get().asFile
         output.parentFile.mkdirs()
         output.delete()
+        val args = buildList {
+            add("--no-appstream")
+            val comp = compression.get().trim()
+            if (comp.isNotEmpty()) {
+                add("--comp")
+                add(comp)
+            }
+            for (opt in mksquashfsOptions.get()) {
+                add("--mksquashfs-opt")
+                add(opt)
+            }
+            add(appDir.get().asFile.absolutePath)
+            add(output.absolutePath)
+        }
         execOperations.exec { spec ->
             spec.executable(tool)
-            spec.args("--no-appstream", appDir.get().asFile.absolutePath, output.absolutePath)
+            spec.args(args)
             spec.environment("ARCH", architecture.get())
         }
         output.setExecutable(true, false)
@@ -269,6 +285,7 @@ internal fun Project.configureLinuxPackaging(target: DesktopNativeTarget) {
     val linkTaskName = "linkReleaseExecutable$binaryTaskSuffix"
     val copyTaskName = "copyRelease${binaryTaskSuffix}ExecutableResources"
     val prepareTaskName = "prepare${target.taskSuffix}ReleaseAppDir"
+    val targetLibDirs = extension.libraryDirectories(target.sourceSetPrefix)
     val prepare =
         tasks.register(prepareTaskName, PrepareLinuxAppDirTask::class.java) { task ->
             task.group = "distribution"
@@ -296,7 +313,7 @@ internal fun Project.configureLinuxPackaging(target: DesktopNativeTarget) {
                     if (bundle)
                         listOfNotNull(
                             findLinuxSdlRuntime(
-                                extension.libraryDirectories(target.sourceSetPrefix).files,
+                                targetLibDirs.files,
                                 target.packageArchitecture,
                             )
                         )
@@ -314,6 +331,8 @@ internal fun Project.configureLinuxPackaging(target: DesktopNativeTarget) {
         task.dependsOn(prepare)
         task.appDir.set(appDir)
         task.architecture.set(target.packageArchitecture)
+        task.compression.set(extension.appImageCompression)
+        task.mksquashfsOptions.set(extension.appImageMksquashfsOptions)
         task.outputFile.set(
             extension.distributionDirectory.file(
                 extension.applicationName.zip(extension.packageVersion) { app, version ->
